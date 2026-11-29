@@ -44,7 +44,7 @@ function pointsChip(change: Num, title: string) {
 }
 
 // The parts of the prompt tokens as a bar: read from the cache, written to it and sent not cached,
-// in the colours the tokens chart of a session gives them; '' when they are not known.
+// in the colours the session chart gives them; '' when they are not known.
 function partsBar({ read, write, uncached }: CacheView['parts']) {
   if (read === NA || write === NA || uncached === NA) return '';
   const part = (name: string, tokens: number, words: string, kind: string): Segment => ({ name, value: tokens, amount: formatCompact(tokens), words, kind });

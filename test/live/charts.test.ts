@@ -65,8 +65,14 @@ test('Context band stacks the prompt tokens by cache', async () => {
   );
   // the stack of each bar: read from the cache at the bottom, then written to it, then not cached
   for (const bar of bars) assert.deepEqual(parts(bar, 'class').map((rect) => attr(rect, 'class')).slice(0, 3), ['k-read', 'k-write', 'k-uncached']);
-  // the band draws no line of the context
+  // the band draws no line of the context, and no output tokens: the output of each bar is
+  // under its prompt tokens, in a band of its own
   assert.doesNotMatch(svgOf(chart), /<polyline/);
+  for (const bar of bars) {
+    const [read, write, uncached, output] = parts(bar, 'class');
+    const promptBottom = Math.max(...[read, write, uncached].map((rect) => Number(attr(rect, 'y')) + Number(attr(rect, 'height'))));
+    assert.ok(Number(attr(output, 'y')) > promptBottom, `the output at ${attr(output, 'y')} is not under the prompt tokens, which end at ${promptBottom}`);
+  }
 });
 
 test('Compaction before the first bar at or after it', async () => {
@@ -88,6 +94,21 @@ test('Compaction before the first bar at or after it', async () => {
   // the line is between the two bars: at the left edge of the second one's slot, 180 of 360
   assert.equal(Number(attr(marks[0], 'x1')), 180);
   assert.match(text(chart), /compacted 12:40 880k → 221k/);
+});
+
+test('Compaction after the last bar', async () => {
+  const session = await ompView({
+    now: at('13:00'),
+    calls: [
+      { at: at('12:30'), uncached: 880_000, output: 10, context: 880_000 },
+      { at: at('12:35'), uncached: 221_000, output: 10, context: 221_000 },
+    ],
+    compactions: [{ at: at('12:50'), before: 880_000, after: 221_000 }],
+  });
+
+  const marks = parts(sessionChart(session), 'data-mark');
+  assert.equal(marks.length, 1);
+  assert.equal(Number(attr(marks[0], 'x1')), 360);
 });
 
 test('Bar without a logged context', async () => {
@@ -116,8 +137,10 @@ test('Output band on a scale of its own', async () => {
 
   const chart = sessionChart(session);
   assert.deepEqual(numbers(barsOf(chart), 'data-output'), [300, 500, 200]);
-  // the output tokens are not drawn over the prompt tokens
+  // the output tokens are not drawn over the prompt tokens: no line of them, and each bar's output
+  // under its prompt tokens
   assert.doesNotMatch(svgOf(chart), /<polyline/);
+  assert.equal(parts(svgOf(chart), 'class', 'k-output').filter((element) => element.startsWith('<rect')).length, 3);
 });
 
 test('Grouped calls drawn at their average per call', async () => {
@@ -240,6 +263,8 @@ test('Headline of the session chart', async () => {
   const chart = sessionChart(session);
   assert.equal(figure(chart, 'latest'), '62%');
   assert.match(text(chart), /62% peak 88% · 2 compactions · 230k left/);
+  // 62% is in the colour of its level
+  assert.match(attr(parts(chart, 'data-figure', 'latest')[0], 'class') ?? '', /\blvl-(ok|warning|hot|critical)\b/);
 });
 
 test('Title and key of the session chart', async () => {
