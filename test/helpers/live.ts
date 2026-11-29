@@ -57,19 +57,20 @@ atTestEnd(async () => {
 
 // What a test may give `fleetOf`, `sessionOf` and `rangeOf` (test/helpers/history.ts): `prepare`
 // runs first with the home, to put files under it; `now`: the mock clock's time, NOW when not
-// given; `homes` and `orca` go to the stand-ins (test/helpers/stand-ins.ts), so that a test may
-// list and reach another Orca host.
-export type Mounting = { prepare?: (home: string) => void; now?: number; homes?: Record<string, string>; orca?: Record<string, string> };
+// given; `homes`, `orca` and `noZstd` go to the stand-ins (test/helpers/stand-ins.ts), so that a
+// test may list and reach another Orca host.
+export type Mounting = { prepare?: (home: string) => void; now?: number; homes?: Record<string, string>; orca?: Record<string, string>; noZstd?: string[] };
 
-// The real worker mounted on this computer's Orca host with `workspaces`, and its home.
-export async function mountOn(workspaces: HostWorkspace[], { prepare, now = NOW, homes = {}, orca = {} }: Mounting) {
+// The real worker mounted on this computer's Orca host with `workspaces`, its home, and the
+// stand-ins' calls.
+export async function mountOn(workspaces: HostWorkspace[], { prepare, now = NOW, homes = {}, orca = {}, noZstd = [] }: Mounting) {
   setEnv('TZ', 'UTC');
   mock.timers.enable({ apis: ['Date'], now });
   const home = useTempHome();
   prepare?.(home);
-  standIns({ homes, orca });
+  const calls = standIns({ homes, orca, noZstd });
   worker = await mountWorker(workerModule, { host: orcaHost(home, { workspaces }) });
-  return { home, mounted: worker };
+  return { home, mounted: worker, calls };
 }
 
 // The real worker mounted on this computer's Orca host with `workspaces`, and its fleet answer.
@@ -281,14 +282,15 @@ export async function open({ live, html }: { live: Live; html: () => string }, t
 }
 
 // Resolves once `seen()` holds, asked again at each turn of the event loop, so after what the
-// last turn started has run; rejects when it does not within 10 s of real time. The bound only
+// last turn started has run; rejects when it does not within 30 s of real time. The bound only
 // turns a hang into a failure: while the whole suite runs, each call of the stand-in `ssh` takes
-// up to a few hundred milliseconds, and the first fleet of a session on another Orca host waits
-// on a dozen of them one after another, past 5 s at times.
+// up to a few hundred milliseconds, and the first fleet of a session on another Orca host, or a
+// first catch-up of it (each of its programs, and a `git` for each folder its opencode database
+// names, one after another), waits on a dozen or more of them, past 8 s at times.
 export async function until(seen: () => boolean) {
-  const end = performance.now() + 10_000;
+  const end = performance.now() + 30_000;
   while (!seen()) {
-    if (performance.now() > end) throw new Error(`not seen within 10 s: ${seen}`);
+    if (performance.now() > end) throw new Error(`not seen within 30 s: ${seen}`);
     await setImmediate();
   }
 }
