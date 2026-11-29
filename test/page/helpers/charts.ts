@@ -72,8 +72,9 @@ export function shown(page: Page, chart: string): Promise<Shown> {
   return page.evaluate((name) => {
     const svg = document.querySelector(`svg[data-chart="${name}"]`)!;
     const plot = svg.parentElement!;
-    // the session chart's boxes are in its readout under the plot, those of the others in the plot
-    const holder = svg.closest('.session-chart') ?? plot;
+    // the boxes of the session chart and the burn rate chart are in a readout under the plot, those
+    // of the others in the plot
+    const holder = plot.querySelector('[data-box]') ? plot : (svg.closest('.chart') ?? plot);
     const area = plot.getBoundingClientRect();
     const middle = area.left + area.width / 2;
     // shown when neither it nor what holds it is `display: none` or `visibility: hidden`;

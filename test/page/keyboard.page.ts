@@ -104,7 +104,7 @@ test('Hovered minute through a redraw', async () => {
   assert.ok(xs[0] < before.xs[0], `the crosshair moved from ${before.xs[0]} to ${xs[0]}`);
   assert.deepEqual(
     boxes.map(({ lines }) => lines.slice(0, 2)),
-    [['12:05', 'total $12.30/h']],
+    [['12:05', 'All sessions $12.30/h']],
   );
 });
 

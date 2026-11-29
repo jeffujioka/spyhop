@@ -39,7 +39,7 @@ import { levelOf } from './levels.ts';
 // Width of every chart's viewBox, and the heights of the spark line, the burn rate and range charts and the bars.
 const WIDTH = 360;
 const SPARK_HEIGHT = 40;
-const BURN_HEIGHT = 80;
+const BURN_HEIGHT = 130;
 const RANGE_HEIGHT = 100;
 const AGENT_HEIGHT = 10;
 const LANE_HEIGHT = 12;
@@ -47,11 +47,6 @@ const LANE_HEIGHT = 12;
 const ROOM = 120;
 // Space kept inside a session chart's edges, so the dots of its first and last points show whole.
 const PAD = 4;
-// The characters, the ellipsis among them, a session's name keeps in a line of the burn rate
-// box, cut short there so the line stays one line at the panel's narrowest, 300 px, beside its
-// widest rate ($123.45/h): measured in headless Chrome, a title of words fits 12. The key under
-// the chart keeps the whole name.
-const BOX_NAME = 12;
 
 type Context = NonNullable<SessionView['context']>;
 type Cost = NonNullable<SessionView['cost']>;
@@ -116,6 +111,11 @@ export const usdLabel = (v: number, step: number) => `$${v.toFixed(Math.max(2, -
 // scale's labels and its boxes. It is one stop of the Tab key, whose crosshair the page
 // (src/panel.ts) moves by the keyboard while it has the focus.
 const plot = (name: string, svg: string, over: string) => `<div data-part="plot" class="plot" tabindex="0" role="group" aria-label="${esc(name)}">${svg}${over}</div>`;
+
+// The readout of a chart under its times, where the boxes of its points are shown one at a time,
+// all in one cell so that it is as high as the highest of them (src/live/style.ts), with `hint`
+// while none is shown; of the extra class `cls` when given.
+const readout = (boxes: string, hint: string, cls = '') => `<div data-part="readout" class="readout${cls}">${boxes}<div data-part="readout-hint" class="muted">${hint}</div></div>`;
 
 // A line of a box: its label ('' for a value alone), its value and, for a layer, the class of
 // the layer's colour.
@@ -449,7 +449,7 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
       timesRow(bars.flatMap(({ t }, i) => (i % Math.ceil(count / 5) === 0 ? [{ t, x: middle(i) }] : []))) +
       `<div data-part="bar-note" class="muted">${first > 1 ? `each bar averages ${first} model calls, in order` : 'one bar per model call, in order'}</div>` +
       // the box of the bar the crosshair is on, fixed here under the chart, with a hint while none is
-      `<div data-part="readout" class="readout">${hover.boxes}<div data-part="readout-hint" class="muted">Point at a bar, or focus the chart and use ← and →, to read its values.</div></div>` +
+      readout(hover.boxes, 'Point at a bar, or focus the chart and use ← and →, to read its values.') +
       `<div class="row key muted"><b>Input tokens</b>${[...kinds, ...refKeys].join('')}</div>` +
       `<div class="row key muted"><span><i class="k-output"></i><b>Output tokens</b></span></div>` +
       (callScale || spent.length > 0 ? `<div class="row key muted"><b>Cost</b>${[...(callScale ? ['<span><i class="k-cost"></i>per call</span>'] : []), ...spent].join('')}</div>` : '') +
@@ -472,9 +472,9 @@ export const BURN_TITLE = 'Burn rate';
 
 // The burn rate of each minute of `layers`, oldest first, the newest at `endMs`, stacked: each
 // layer an area over those before it, a named session's in the colour of its place and the
-// others' in their own, with the minutes' times under it, under a key of each layer's name and
-// its newest rate. A minute's box gives its time, the total rate and each layer's, a name longer
-// than BOX_NAME cut short with an ellipsis. '' without a layer, or when they cannot be read.
+// others' in their own, with the minutes' times under it, a readout of the minute the crosshair
+// is on (its time, then the total rate and each layer's, a name whole) and a key of each layer's
+// name and its newest rate. '' without a layer, or when they cannot be read.
 export function burnChart(layers: BurnCard['layers'], endMs: number): string {
   if (layers === 'n/a' || layers.length === 0) return '';
   const count = layers[0].values.length;
@@ -489,10 +489,6 @@ export function burnChart(layers: BurnCard['layers'], endMs: number): string {
     values.forEach((v, i) => (below[i] += v));
     return `<g data-layer="${esc(name)}" data-last="${valueText(values.at(-1)!)}" class="${kinds[k]}"><path d="M${edge().join(' L')} L${lower.join(' L')} Z"/></g>`;
   });
-  const boxNames = layers.map(({ name }) => {
-    const chars = Array.from(name);
-    return chars.length > BOX_NAME ? `${chars.slice(0, BOX_NAME - 1).join('').trimEnd()}…` : name;
-  });
   const hover = hovers(
     BURN_HEIGHT,
     times.map((t, i) => {
@@ -504,7 +500,11 @@ export function burnChart(layers: BurnCard['layers'], endMs: number): string {
         x: x(t),
         dots,
         head: formatClock(t),
-        rows: [['total', formatCostPerHour(total)], ...layers.map(({ values }, k): Row => [boxNames[k], formatCostPerHour(values[i]), kinds[k]])],
+        rows: [],
+        groups: [
+          { title: 'All sessions', total: formatCostPerHour(total), rows: [] },
+          { title: 'By session', rows: layers.map(({ name, values }, k): Row => [name, formatCostPerHour(values[i]), kinds[k]]) },
+        ],
       };
     }),
   );
@@ -512,7 +512,7 @@ export function burnChart(layers: BurnCard['layers'], endMs: number): string {
     .map(({ name, values }, k) => `<span><i class="${kinds[k]}"></i>${esc(name)} ${num('layerPerHour', formatCostPerHour(values.at(-1)!))}</span>`)
     .join('');
   // the faint lines over the areas, so that an area does not hide them
-  return `${plot(BURN_TITLE, `${svgOf('burn', BURN_HEIGHT)}${drawn.join('')}${scale.lines}${hover.crosses}</svg>`, scale.labels + hover.boxes)}${clockMarks(times, x)}<div class="row key muted">${keys}</div>`;
+  return `${plot(BURN_TITLE, `${svgOf('burn', BURN_HEIGHT)}${drawn.join('')}${scale.lines}${hover.crosses}</svg>`, scale.labels)}${clockMarks(times, x)}${readout(hover.boxes, 'Point at the chart, or focus it and use ← and →, to read a minute.', ' single')}<div class="row key muted">${keys}</div>`;
 }
 
 // The chart over time of a range tab (`range-<name>`), a point per day (`YYYY-MM-DD`) or month
