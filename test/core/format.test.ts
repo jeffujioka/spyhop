@@ -1,7 +1,7 @@
 // How src/core/format.js writes a folder, its path, its git remote and a session's title for
 // reading.
 import { test } from 'node:test';
-import { formatFolderName, formatHomePath, formatRemote, formatSessionTitle } from '../../src/core/format.js';
+import { formatCompact, formatFolderName, formatHomePath, formatRemote, formatSessionTitle } from '../../src/core/format.js';
 import { expect } from './helpers/expect.ts';
 
 const HOME = '/Users/me';
@@ -38,4 +38,11 @@ test("a session title is shown without the harness prefix and never repeats the 
   expect(session('Refactor the parser', 'claude-code')?.value).toBe('Refactor the parser');
   expect(session('π > Refactor', 'claude-code')?.value).toBe('π > Refactor');
   expect(session('jeffujioka', 'claude-code')).toBeNull();
+});
+
+test('a large count is written compact, to three figures', () => {
+  expect([0, 7, 999].map(formatCompact)).toEqual(['0', '7', '999']);
+  expect([1000, 1234, 9_999, 224_000, 999_499].map(formatCompact)).toEqual(['1k', '1.23k', '10k', '224k', '999k']);
+  expect([999_500, 1_200_000, 12_345_678, 9_670_000_000, 1_500_000_000_000].map(formatCompact)).toEqual(['1M', '1.2M', '12.3M', '9.67B', '1.5T']);
+  expect(formatCompact('n/a')).toBe('n/a');
 });

@@ -229,68 +229,116 @@ it leaves out (`This leaves out Claude Code, which logs no retries.`). Each time
 with a day or, for Year, a month as its points, and its box gives the point's day or month and
 the value of each series there. Every range tab starts with the same two lines when they apply:
 
-- **Reading history: `<host>, <harness>, <n>%`**, while a catch-up reads an Orca host's harness
-  that was never read through, such as on the first catch-up: the host, the harness and the share
-  of its bytes (opencode: its model calls) read so far.
-- **Not read this time: `<hosts>`**, the Orca hosts the last catch-up could not read (a host
-  this computer cannot reach, or whose machine it cannot ask); their figures are those read
-  before.
+- **Reading history: `<host>, <harness>, <n>%`**, a thin progress bar with that line, while a
+  catch-up reads an Orca host's harness that was never read through, such as on the first
+  catch-up: the host, the harness and the share of its bytes (opencode: its model calls) read so
+  far.
+- **`<n>` hosts not read**, a chip that opens `Not read this time: <hosts>`, the Orca hosts the
+  last catch-up could not read (a host this computer cannot reach, or whose machine it cannot
+  ask); their figures are those read before.
 
 ### Spend
 
 The Spend tab shows:
 
-- **What the range cost**, of every harness session in the history store, sub-agents included;
-  when part of it is from Copilot calls, the part `from tokens at GitHub prices` and the rest as
-  the harnesses logged it (see Costs). Beside it, the range's tokens and model calls.
-- **Side calls**: what omp's side calls cost of the range's cost.
-- **Cost over time**, for Week, Month and Year: what each day cost, or each month for Year.
-- **By repo, By model, By harness**: the range's cost by each, costliest first, the six
-  costliest named and the rest summed as `others`. A model is named with its provider where the
-  harness logs one (omp, opencode); Claude Code's models are named without the provider prefix,
-  context size or date its names can carry, so `claude-opus-5-5[1m]` and
-  `claude-haiku-4-5-20251001` count as `claude-opus-5-5` and `claude-haiku-4-5`.
+Tiles first:
+
+- **What the range cost**, of every harness session in the history store, sub-agents included,
+  with a chip of its change against the previous period of the same length (Day: yesterday;
+  Week: the 7 days before; Month: the 30 days before; Year: the 12 months before), red up and
+  green down, none when the previous period holds nothing to compare with. When part of it is
+  from Copilot calls, a bar splits it into the part `from tokens at GitHub prices` and the rest
+  as the harnesses logged it (see Costs). A cost that is `n/a` says `at least $X, the rest n/a`
+  under it.
+- **Tokens**, compact (`9.67B`, `224k`) with the exact count in the figure's `title`, and
+  **Model calls**, each with its change against the previous period.
+- **Side calls**: what omp's side calls cost, and their share of the range's cost.
+
+Then:
+
+- **Cost over time**, for Week, Month and Year: what each day cost, or each month for Year, as
+  stacked columns of the five costliest models of the range and `others`; its box gives each
+  one's cost at the point. Day has no chart. An empty range draws the tiles and says `Nothing
+  in this range yet`.
+- **By repo, By model, By harness**: the range's cost by each as ranked bars, costliest first,
+  the six costliest named and the rest summed as `others`, each with its share of the list. A
+  repo is named by its origin's `owner/name` or its folder's last part, a model by its id with
+  its provider as a small chip (omp, opencode), the full name in the row's `title`; Claude
+  Code's models are named without the provider prefix, context size or date its names can
+  carry, so `claude-opus-5-5[1m]` and `claude-haiku-4-5-20251001` count as `claude-opus-5-5`
+  and `claude-haiku-4-5`. A row whose cost is `n/a` is drawn `n/a` with no bar.
 - **Costliest sessions**: the 10 sessions of the range that cost most, with their sub-agents, a
-  row each with its title, repo, harness, Orca host and cost. A row opens the session's screen:
-  the card's, when a Live card shows the session, else its past session screen (see Trace).
+  card each with its title (two lines at most), repo, harness and Orca host, its cost and a bar
+  of its share of the costliest's. A card opens the session's screen: the Live card's, when a
+  Live card shows the session, else its past session screen (see Trace).
 
 ### Cache
 
-The Cache tab shows how well the prompt cache served the range:
+The Cache tab shows how well the prompt cache served the range, in the look of the Spend tab:
 
 - **Cache hit rate**, the share of prompt tokens read from the prompt cache instead of written
-  to it or sent not cached, and for Week, Month and Year **over time**, the rate of each day, or
-  each month for Year.
-- **Cold starts**: the model calls that wrote the prompt to the cache again instead of reading
-  it, by what caused them: the cache expired while the developer was away, the model was
-  switched, the thinking level changed, a compaction came before it, or no cause spyhop can
-  tell (`Other`). Each row gives the count, the tokens written again and their cost; a note names
-  the harnesses that log no cost for these cache writes and so are left out of the cost.
+  to it or sent not cached, as the big tile: with its change in points against the previous period
+  (Day: yesterday; Week: the 7 days before; Month: the 30 days before; Year: the twelve months
+  before), green when up, and a bar of the three parts, the tokens read from the cache, written to
+  it and sent not cached. Three tiles follow: the **cold starts**, the tokens they **wrote again**
+  and their **cost** (`n/a` when a cold start's cost is), each with its change, orange when up.
+- **Cache hit rate over time** for Week, Month and Year: an area chart of the rate of each day, or
+  each month for Year, on a scale of 0 to 100%, a gap where a day has no call, with the
+  crosshair and box of the Live charts.
+- **Cold starts by cause**: the model calls that wrote the prompt to the cache again instead of
+  reading it, as ranked bars in a colour each: the cache expired while the developer was away, the
+  model was switched, the thinking level changed, a compaction came before it, or no cause spyhop
+  can tell (`Other`). Each row gives the count, the tokens written again, their cost and its share
+  of the cold starts; a note names the harnesses that log no cost for these cache writes and so
+  are left out of the cost. **Cold starts over time**, for Week, Month and Year, stacks the cold
+  starts of each day or month by the same causes.
 - **Time away**: the returns to a session after under 5 minutes, 5 to 60 minutes and over 60
-  minutes, and how many of each found the cache cold.
+  minutes, as a bar each as long as its returns, its cold part in orange, with the share that
+  found the cache cold.
 - **Compactions** by kind, when the context was full, when the session sat idle or when the
-  developer asked, marked `inferred` when a kind was told apart by inference.
-- **Hints**, one for each cause other than `other` that has cold starts: how many cold starts it
-  caused and, only when their cost can be read, that avoiding them would have saved up to that
-  cost, labelled `estimate`; otherwise the hint is the count and the cause alone.
+  developer asked, a chip each, marked `inferred` when a kind was told apart by inference.
+- **Hints**, a card for each cause other than `other` that has cold starts, in the cause's
+  colour: how many cold starts it caused and, only when their cost can be read, that avoiding them
+  would have saved up to that cost, an estimate; otherwise the hint is the count and the cause
+  alone.
 
 ### Health
 
-The Health tab has no chart. It shows what went wrong with the range's model calls and how long
-they took:
+The Health tab shows what went wrong with the range's model calls and how long they took:
+
+Tiles first:
 
 - **Failed model calls**, those that ended in an error, not those the developer interrupted,
-  with **Failed by type** (the network, the login, a missing model, a rate limit, the server or
-  something else), **Failed by Orca host** and **Failed by provider**, most calls first.
+  with a chip of its change against the previous period of the same length (Day: yesterday;
+  Week and Month: the 7 or 30 days before; Year: the 12 months before; more failures are
+  worse; no chip when the previous period has none to compare) and, under it, the failure rate
+  over every model call made, the failed ones too (`0.4% of 61,802 calls`; `n/a` without a call).
 - **Retries that recovered**: calls that failed and then succeeded when the harness tried again,
   with a note of the harnesses that log no retries.
-- **Reply times**, for each model the typical call (the median) and the slow one (the 95th
-  percentile) of the calls that ended without failure.
+- **Output cut**: the calls cut at the maximum length in all, with what they cost (`n/a` when
+  one of them logged none).
+- **Thinking tokens**, compact, the exact count in its title (`n/a` when no model logged any).
+
+Then, in a range with a failed call (otherwise a line says `No failed model calls in this range`):
+
+- **Failures over time** (Week, Month and Year; Day has none): the failed calls of each day or
+  month as stacked columns by type, with the crosshair and box of Live's charts. A type keeps
+  its colour in the chart and in the list by type, and the columns total the failed figure.
+- **Failed by type**, **Failed by Orca host** and **Failed by provider**, most calls first, as
+  bars with the count and its share (a host or provider list names six rows and sums the rest
+  as `others`).
+
+And, for every model:
+
+- **Reply times**: for each model a range on one log-scaled time axis, a dot at the typical
+  call (the median) and a bar to the slow one (the 95th percentile) of the calls that ended
+  without failure, with both times, the slowest model first. The 12 slowest are named; the
+  rest open under `show all`.
 - **Output cut at the maximum length**: for each model the calls whose reply the model had to
   stop at its maximum length, with what they cost and a note of the harnesses that log no cost
   for them.
-- **Thinking tokens**: the tokens each model spent thinking before it answered, with a note of
-  the harnesses that log none.
+- **Thinking tokens by model**: the tokens each model spent thinking before it answered, a
+  model that logged none reading a muted `n/a`, with a note of the harnesses that log none.
 
 ## Harnesses
 

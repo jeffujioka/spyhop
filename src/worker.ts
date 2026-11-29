@@ -72,30 +72,43 @@ const keptKey = (part: number) => (part === 0 ? KEPT_KEY : `${KEPT_KEY}.${part}`
 const KEPT_WRITE_MS = 30 * 1000;
 
 // The Spend tab's view when the history store cannot be opened or read.
-const SPEND_NA: SpendView = { cost: 'n/a', tokens: 'n/a', calls: 'n/a', chart: null, byRepo: [], byModel: [], byHarness: [], costliest: [], sideCost: 'n/a', sources: null };
+const SPEND_NA: SpendView = { cost: 'n/a', tokens: 'n/a', calls: 'n/a', chart: null, byRepo: [], byModel: [], byHarness: [], costliest: [], sideCost: 'n/a', sources: null, previousCost: 'n/a', deltas: { cost: 'n/a', tokens: 'n/a', calls: 'n/a' }, costAtLeast: null, sideShare: 'n/a' };
 
 // The Cache tab's view when the history store cannot be opened or read.
 const CACHE_NA: CacheView = {
   hitRate: 'n/a',
   chart: null,
-  causes: MISS_CAUSES.map((cause: string) => ({ cause, cold: 'n/a', tokens: 'n/a', cost: null })),
+  causes: MISS_CAUSES.map((cause: string) => ({ cause, cold: 'n/a', tokens: 'n/a', cost: null, share: 'n/a' })),
   costLeftOut: [],
-  away: AWAY_BANDS.map((band: string) => ({ band, returns: 'n/a', cold: 'n/a' })),
+  away: AWAY_BANDS.map((band: string) => ({ band, returns: 'n/a', cold: 'n/a', coldShare: 'n/a' })),
   compactions: { idle: 'n/a', full: 'n/a', manual: 'n/a', inferred: 'n/a' },
+  parts: { read: 'n/a', write: 'n/a', uncached: 'n/a' },
+  cold: { count: 'n/a', tokens: 'n/a', cost: null },
+  stack: null,
+  previous: { hitRate: 'n/a' },
+  deltas: { hitRate: 'n/a', cold: 'n/a', tokens: 'n/a', cost: 'n/a' },
 };
 
 // The Health tab's view when the history store cannot be opened or read.
 const HEALTH_NA: HealthView = {
   failed: 'n/a',
+  calls: 'n/a',
+  rate: 'n/a',
+  previousFailed: 'n/a',
+  change: 'n/a',
+  chart: null,
   byType: [],
   byHost: [],
   byProvider: [],
   retries: 'n/a',
   retriesLeftOut: [],
   replies: [],
+  axis: null,
   cut: [],
+  cutTotal: { calls: 0, cost: 'n/a' },
   cutLeftOut: [],
   thinking: [],
+  thinkingTotal: 'n/a',
   thinkingLeftOut: [],
 };
 

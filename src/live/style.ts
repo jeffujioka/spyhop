@@ -1,7 +1,7 @@
 // The live panel's stylesheet, which src/panel.ts puts in a <style>. Orca's theme variables give
 // the background, text, cards, borders and accent, and Orca's fonts: sans for text, monospace
 // with tabular digits for every figure (`.num`). The plugin's own colours, of the context levels
-// (`--spy-ok|warning|hot|critical`), the chart series (`--spy-s1..s4`, `--spy-others`) and the
+// (`--spy-ok|warning|hot|critical`), the chart series (`--spy-s1..s6`, `--spy-others`) and the
 // sub-agent kinds (`--spy-k1..k6`), are set once for Orca's dark theme and once for its light one,
 // by the class Orca puts on <html>, so a change of theme recolours the panel in place.
 // The panel works from 300 px wide: rows wrap, long words break, and no width is fixed over that.
@@ -9,12 +9,12 @@
 export const STYLE = `
 html.dark {
   --spy-ok: #3fb950; --spy-warning: #d29922; --spy-hot: #f0883e; --spy-critical: #f85149;
-  --spy-s1: #58a6ff; --spy-s2: #bc8cff; --spy-s3: #f778ba; --spy-s4: #39c5cf; --spy-others: #8b949e;
+  --spy-s1: #58a6ff; --spy-s2: #bc8cff; --spy-s3: #f778ba; --spy-s4: #39c5cf; --spy-s5: #e3b341; --spy-s6: #7ee787; --spy-others: #8b949e;
   --spy-k1: #58a6ff; --spy-k2: #bc8cff; --spy-k3: #39c5cf; --spy-k4: #f778ba; --spy-k5: #e3b341; --spy-k6: #8b949e;
 }
 html.light {
   --spy-ok: #1a7f37; --spy-warning: #9a6700; --spy-hot: #bc4c00; --spy-critical: #cf222e;
-  --spy-s1: #0969da; --spy-s2: #8250df; --spy-s3: #bf3989; --spy-s4: #1b7c83; --spy-others: #6e7781;
+  --spy-s1: #0969da; --spy-s2: #8250df; --spy-s3: #bf3989; --spy-s4: #1b7c83; --spy-s5: #9a6700; --spy-s6: #2da44e; --spy-others: #6e7781;
   --spy-k1: #0969da; --spy-k2: #8250df; --spy-k3: #1b7c83; --spy-k4: #bf3989; --spy-k5: #9a6700; --spy-k6: #6e7781;
 }
 * { box-sizing: border-box; }
@@ -38,11 +38,11 @@ header { margin-bottom: 4px; }
   margin: 0; font-size: 10.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase;
   color: var(--orca-muted-foreground);
 }
-[data-part="card"], [data-part="folded"], [data-row] {
+[data-part="card"], [data-part="costly"], [data-part="folded"], [data-row] {
   margin-top: 8px; padding: 10px 12px; min-width: 0; background: var(--orca-card); color: var(--orca-card-foreground);
   border: 1px solid var(--orca-border); border-radius: var(--orca-radius);
 }
-[data-part="card"]:hover, [data-part="folded"]:hover, [data-row]:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+[data-part="card"]:hover, [data-part="costly"]:hover, [data-part="folded"]:hover, [data-row]:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 [data-part="folded"], [data-row] { padding: 7px 12px; font-size: 12px; }
 .tag { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--orca-muted-foreground); }
 .title { font-weight: 600; }
@@ -108,6 +108,9 @@ polyline[data-output], [data-layer] path { stroke: var(--k); stroke-width: 1.5; 
 .k-s1 { --k: var(--spy-s1); }
 .k-s2 { --k: var(--spy-s2); }
 .k-s3 { --k: var(--spy-s3); }
+.k-s4 { --k: var(--spy-s4); }
+.k-s5 { --k: var(--spy-s5); }
+.k-s6 { --k: var(--spy-s6); }
 .k-others { --k: var(--spy-others); }
 [data-chart="burn"] [data-layer] path { fill: var(--k); stroke: none; }
 .key { gap: 4px 10px; margin-top: 4px; }
@@ -196,4 +199,87 @@ section[data-part="figure"] > .num { display: block; font-size: 17px; font-weigh
 [data-chart="lane-subagents"] rect { fill: var(--spy-k1); }
 [data-chart="lane-developer"] rect { fill: var(--spy-others); }
 [data-agent][data-depth] { margin-left: calc((var(--depth) - 1) * 12px); }
+/* the range tabs' primitives: chips, tiles, ranked bars, segmented and progress bars, stacked columns */
+.chip { display: inline-block; max-width: 100%; padding: 0 7px; font-size: 10.5px; line-height: 1.5; border: 1px solid var(--orca-border); border-radius: 999px; color: var(--orca-muted-foreground); }
+.chip.tone-ok { color: var(--spy-ok); border-color: var(--spy-ok); }
+.chip.tone-warning { color: var(--spy-warning); border-color: var(--spy-warning); }
+.chip.tone-hot { color: var(--spy-hot); border-color: var(--spy-hot); }
+.chip.tone-critical { color: var(--spy-critical); border-color: var(--spy-critical); }
+.chip.delta { font-family: var(--orca-font-mono); font-variant-numeric: tabular-nums; }
+.tiles { container-type: inline-size; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.tile { min-width: 0; padding: 8px 9px; background: var(--orca-card); color: var(--orca-card-foreground); border: 1px solid var(--orca-border); border-radius: var(--orca-radius); }
+.tile.wide { grid-column: 1 / -1; padding: 10px 12px; }
+.tile > [data-title] { display: block; font-size: 9.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--orca-muted-foreground); }
+.tile:not(.wide) > [data-title] { min-height: 2.5em; }
+@container (min-width: 21em) { .tile:not(.wide) > [data-title] { min-height: 0; } }
+.tile .big { margin-top: 3px; line-height: 1.2; }
+.tile .big .num.hero { font-size: clamp(14px, 5.2cqw, 19px); font-weight: 650; overflow-wrap: normal; }
+.tile.wide .big .num.hero { font-size: 26px; }
+.tile .big .chip { vertical-align: middle; }
+.tile > [data-meaning] { margin: 4px 0 0; font-size: 10.5px; line-height: 1.3; }
+.tile > p.muted:not([data-meaning]) { margin: 4px 0 0; font-size: 11px; }
+.status { margin-top: 8px; }
+.status > summary { cursor: pointer; }
+.status > p { margin: 4px 0 0; font-size: 11px; }
+.progress { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; font-size: 11px; }
+.meter { display: block; width: 100%; height: 5px; border-radius: 3px; background: var(--orca-muted); overflow: hidden; }
+.meter > i { display: block; height: 100%; border-radius: 3px; background: var(--k, var(--orca-primary)); }
+.segbar { display: flex; width: 100%; height: 8px; margin-top: 8px; border-radius: 4px; overflow: hidden; background: var(--orca-muted); }
+.segbar > i { display: block; height: 100%; background: var(--k); }
+.segbar > i + i { border-left: 1px solid var(--orca-card); }
+.sw { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; background: var(--k, var(--orca-muted-foreground)); }
+.ranked .figs { display: flex; flex-direction: column; align-items: flex-end; flex: none; line-height: 1.25; }
+.ranked .share { font-size: 10.5px; }
+.ranked .label { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.ranked .row { gap: 4px 6px; }
+.ranked .meter { margin: 3px 0 4px; }
+.ranked .meter > i { background: var(--k); }
+.empty { margin: 12px 0; text-align: center; }
+[data-list] .item.costly { padding: 8px 12px; font-size: 12px; cursor: pointer; }
+[data-clamp] { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.costly > .row:first-child { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; }
+.costly .meta { margin-top: 4px; gap: 4px 5px; }
+.costly .meter { margin-top: 6px; }
+.costly .meter > i { background: var(--spy-s1); }
+[data-stacked] [data-layer] rect { fill: var(--k); }
+[data-stacked] path[data-key] { stroke: none; }
+/* the Health tab's reply times: each model's range on one shared log-scaled axis */
+.rline { display: flex; align-items: center; gap: 6px; }
+.rline > .figs { flex: none; width: 7.6em; text-align: right; font-size: 11.5px; }
+.rline > .rtrack, .rline > .raxis { flex: 1 1 0; min-width: 0; }
+.raxis { position: relative; height: 1.4em; margin: 4px 5px 0; font-size: 10px; }
+.raxis > span { position: absolute; top: 0; width: max-content; transform: translateX(-50%); }
+.raxis > span:first-child { transform: none; }
+.raxis > span:last-child { transform: translateX(-100%); }
+.range { padding: 4px 0 6px; }
+.range .label { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; overflow-wrap: anywhere; }
+[data-part^="left-out-"] { margin: 6px 0 0; font-size: 11px; }
+.rtrack { position: relative; height: 12px; margin: 0 5px; }
+.rtrack::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--orca-border); }
+.rtick { position: absolute; top: 3px; bottom: 3px; width: 1px; background: var(--orca-border); }
+.rbar { position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--spy-s2); opacity: .55; }
+.rdot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--spy-s1); box-shadow: 0 0 0 2px var(--orca-card); }
+.key .rdot, .key .rbar { position: static; display: inline-block; vertical-align: middle; margin: 0 4px 0 0; }
+.key .rdot { width: 8px; height: 8px; box-shadow: none; background: var(--spy-s1); }
+.key .rbar { width: 14px; height: 4px; opacity: .55; background: var(--spy-s2); }
+.more-rows > summary { margin-top: 4px; cursor: pointer; font-size: 11px; color: var(--orca-muted-foreground); }
+/* the Cache tab: the hit rate's area, time away's paired bars, the compaction chips and the hints */
+[data-chart] [data-area] path { fill: var(--spy-s1); fill-opacity: .16; stroke: none; }
+.k-warm { --k: var(--spy-ok); }
+.k-cold { --k: var(--spy-hot); }
+.away { padding: 5px 0; }
+.away .row { gap: 4px 8px; }
+.away .figline { font-size: 11px; color: var(--orca-muted-foreground); }
+[data-list="cold"] .figs { margin-left: auto; }
+.pairtrack { display: block; width: 100%; height: 8px; margin-top: 4px; border-radius: 4px; background: var(--orca-muted); overflow: hidden; }
+.pair { display: flex; height: 100%; }
+.pair > i { display: block; height: 100%; background: var(--k); }
+.kindset { display: contents; }
+.kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.kind { display: flex; flex: 1 1 5.5em; flex-direction: column; min-width: 0; padding: 5px 10px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius); background: var(--orca-muted); font-size: 11px; }
+.kind .num { font-size: 17px; font-weight: 650; }
+.hint { display: flex; gap: 8px; margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--orca-border); border-left: 3px solid var(--k); border-radius: var(--orca-radius); font-size: 12px; line-height: 1.35; }
+.hint .bulb { flex: none; width: 16px; height: 16px; margin-top: 1px; fill: none; stroke: var(--k); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.hint .words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hint .muted { font-size: 11px; }
 `;

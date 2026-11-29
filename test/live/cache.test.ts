@@ -165,10 +165,12 @@ test('Claude Code and opencode compactions', async () => {
     });
   });
 
-  assert.equal(figure(html, 'compactions'), '1 context full · 2 manual');
+  assert.equal(figure(html, 'compactions'), '1 context full 0 idle 2 manual');
   assert.doesNotMatch(compactionsOf(html), /inferred/);
-  // a small figure in a row, as the other lists draw theirs, not the big number of a figure block
-  assert.match(parts(html, 'data-name', 'Compactions')[0], /<div class="row item"><span class="num" data-figure="compactions">/);
+  // a chip per kind, those with no compaction muted
+  const chips = parts(parts(html, 'data-figure', 'compactions')[0], 'class').filter((chip) => /^<span class="kind[ "]/.test(chip));
+  assert.equal(chips.length, 3);
+  assert.equal(chips.filter((chip) => attr(chip, 'class') === 'kind muted').length, 1);
 });
 
 test('omp compactions inferred', async () => {
@@ -185,7 +187,7 @@ test('omp compactions inferred', async () => {
     },
   );
 
-  assert.equal(figure(html, 'compactions'), '1 context full · 1 idle · 1 manual');
+  assert.equal(figure(html, 'compactions'), '1 context full 1 idle 1 manual');
   assert.match(compactionsOf(html), /inferred/);
 });
 
@@ -198,8 +200,9 @@ test('Hint for an expired cache', async () => {
 
   const hints = parts(html, 'data-part', 'hint');
   assert.equal(hints.length, 1);
-  assert.equal(text(hints[0]), '3 cold starts after the cache expired: avoiding them would have saved up to $1.20 estimate');
-  assert.equal(parts(hints[0], 'data-estimate').length, 1);
+  assert.match(text(hints[0]), /^3 cold starts after the cache expired/);
+  assert.equal(figure(hints[0], 'hint-expired'), '$1.20');
+  assert.equal(text(parts(hints[0], 'data-estimate')[0]), 'an estimate');
   assert.equal(figure(html, 'cold-other'), '2 · 2,000 · $0.10');
   assert.equal(attr(hints[0], 'data-cause'), 'expired');
 });
@@ -219,4 +222,73 @@ test('Titles of the Cache tab', async () => {
   assert.equal(parts(html, 'data-chart', 'range-hitRate').length, 1);
   const hint = parts(html, 'data-part', 'hint')[0];
   assert.equal(parts(hint, 'data-estimate').length, 1);
+});
+
+test('Tiles: the hit rate with its change in points and its parts, the cold starts with theirs', async () => {
+  const html = await cacheOf([
+    { at: at('10:00', '2026-11-20'), read: 500_000, write: 500_000, uncached: 0, output: 5, cost: 0.1 }, // the 7 days before
+    { at: at('10:00'), read: 800_000, write: 150_000, uncached: 50_000, output: 5, cost: 0.1 },
+    cold('11:00', { cttl: '5m' }),
+    cold('11:30', { cttl: '5m', write: 2000, writeCost: 0.2 }),
+  ]);
+
+  const [tile] = parts(html, 'data-name', 'Cache hit rate').filter((part) => /class="tile/.test(part));
+  assert.equal(figure(tile, 'hitRate'), '80%');
+  const [delta] = parts(tile, 'data-part', 'delta');
+  assert.match(text(delta), /^▲ \d+ pts$/);
+  assert.match(attr(delta, 'title')!, /^Against 50% the 7 days before$/);
+  assert.deepEqual(['partRead', 'partWritten', 'partUncached'].map((name) => figure(tile, name)), ['800k', '153k', '50k']);
+  assert.equal(figure(html, 'coldStarts'), '2');
+  assert.equal(attr(parts(html, 'data-figure', 'coldTokens')[0], 'title'), '3,000');
+});
+
+test('Cold starts over time stack by cause and total the cold starts', async () => {
+  const html = await cacheOf([
+    cold('10:00', { cttl: '5m' }),
+    cold('10:20', { cttl: '5m' }),
+    cold('10:40', { cttl: '5m' }),
+    cold('10:00', { cttl: '5m', at: at('10:00', '2026-11-26') }),
+  ]);
+
+  const [chart] = parts(html, 'data-chart', 'range-cold');
+  const totals = parts(chart, 'data-key').map((point) => Number(attr(point, 'data-v')));
+  assert.equal(totals.length, 7);
+  assert.equal(
+    totals.reduce((sum, v) => sum + v, 0),
+    Number(figure(html, 'coldStarts')),
+  );
+  assert.deepEqual(parts(chart, 'data-layer').map((layer) => attr(layer, 'data-layer')), ['expired']);
+});
+
+test('Time away draws a paired bar per band whose cold part is the cold share', async () => {
+  const html = await cacheOf([
+    cold('10:00', { stop: 'stop' }),
+    cold('10:02', { prompted: at('10:01:59'), read: 900, stop: 'stop' }),
+    cold('10:22', { prompted: at('10:21:59'), stop: 'stop' }),
+    cold('14:02', { prompted: at('14:01:59'), stop: 'stop' }),
+  ]);
+
+  const rows = parts(html, 'class', 'item away');
+  assert.equal(rows.length, 3);
+  const [under5, , over60] = rows;
+  assert.match(text(under5), /0% cold/);
+  assert.match(text(over60), /100% cold/);
+  assert.match(parts(over60, 'class', 'k-cold')[0], /width:100%/);
+});
+
+test('An empty range draws the tiles and says so', async () => {
+  const html = await cacheOf([]);
+
+  assert.equal(figure(html, 'coldStarts'), '0');
+  assert.equal(figure(html, 'hitRate'), 'n/a');
+  assert.equal(text(parts(html, 'data-part', 'empty')[0]), 'Nothing in this range yet');
+  assert.deepEqual(parts(html, 'data-chart'), []);
+});
+
+test('A hint is a card in its cause colour; with no cost it says no saving', async () => {
+  const html = await cacheOf([cold('10:00', { cttl: '5m' }), cold('10:20', { cttl: '5m', writeCost: 0.4 })]);
+
+  const [hint] = parts(html, 'data-part', 'hint');
+  assert.match(attr(hint, 'class')!, /\bk-s1\b/);
+  assert.match(hint, /<svg/);
 });

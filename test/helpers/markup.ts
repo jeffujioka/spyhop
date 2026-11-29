@@ -75,3 +75,14 @@ export function textOutsideFigures(html: string): string {
 // The rows of the Spend tab's list `list` (`repo`, `model` or `harness`, its `data-list`) in
 // `html`, each as the text it shows.
 export const listOf = (html: string, list: string) => parts(parts(html, 'data-list', list)[0], 'class', 'row item').map(text);
+
+// The rows of the Spend tab's ranked bar list `list` (`repo`, `model` or `harness`) in `html`, each
+// as its full name (the row's `data-name`) and its amount as drawn.
+export const barsOf = (html: string, list: string) =>
+  parts(parts(html, 'data-list', list)[0] ?? '', 'data-name').map((row) => `${attr(row, 'data-name')} ${text(parts(row, 'data-amount')[0])}`);
+
+// The exact value of the compact figure `name` of `html`: its `title`, else its text.
+export function exactFigure(html: string, name: string): string | undefined {
+  const [found] = parts(html, 'data-figure', name);
+  return found === undefined ? undefined : (attr(found, 'title') ?? text(found));
+}

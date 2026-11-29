@@ -17,13 +17,20 @@ const WEEK: SpendView = {
   cost: 2,
   tokens: 300,
   calls: 3,
-  chart: [22, 23, 24, 25, 26, 27, 28].map((day) => ({ key: `2026-11-${day}`, v: day === 27 ? 2 : 0 })),
-  byRepo: [{ name: 'api', cost: 2 }],
+  chart: {
+    series: [{ name: 'claude-opus-5-5', short: 'claude-opus-5-5', provider: null }],
+    points: [22, 23, 24, 25, 26, 27, 28].map((day) => ({ key: `2026-11-${day}`, total: day === 27 ? 2 : 0, values: [day === 27 ? 2 : 0] })),
+  },
+  byRepo: [{ name: 'api', short: 'api', provider: null, cost: 2, share: 1 }],
   byModel: [],
   byHarness: [],
   costliest: [],
   sideCost: 0,
   sources: null,
+  previousCost: 'n/a',
+  deltas: { cost: 'n/a', tokens: 'n/a', calls: 'n/a' },
+  costAtLeast: null,
+  sideShare: 0,
 };
 
 test('Box of the Week cost chart', async () => {
@@ -38,11 +45,11 @@ test('Box of the Week cost chart', async () => {
   assert.deepEqual(crosshairs, [november(27)]);
   assert.deepEqual(
     boxes.map(({ lines }) => lines),
-    [['27 November', '$2.00']],
+    [['27 November', 'claude-opus-5… $2.00']],
   );
 });
 
-// The look of the Spend tab's lists: each row as Live's Tools section draws its rows.
+// The look of the Spend tab's ranked lists: each row as Live's Tools section draws its rows.
 test("A Spend list's rows look like the Tools rows", async () => {
   const { page } = await openPanel(answersOf(() => ({ cards: [card(FIX)] }), { week: WEEK }));
   await page.locator('[data-press="tab:spend"]').click();

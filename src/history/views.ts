@@ -4,7 +4,7 @@ import { HARNESS_NAMES } from '../agent-cards.ts';
 import { rangeDays } from '../core/days.js';
 import { AWAY_BANDS, cap, MISS_CAUSES } from '../core/insights.js';
 import { FAILURE_TYPES, replyQuantile } from '../core/reply-times.js';
-import type { CacheView, HealthView, CostlySession, Num, Range, SpendRow, SpendView } from '../protocol.ts';
+import type { CacheView, CostlySession, HealthView, Num, Range, SpendChart, SpendRow, SpendView } from '../protocol.ts';
 import type { DailyLine, Store } from './store.ts';
 
 // How many of the costliest sessions the Spend tab lists.
@@ -14,15 +14,44 @@ export const COSTLIEST = 10;
 // logged none.
 const addCost = (before: Num, figures: DailyLine['figures']): Num => (before === 'n/a' || figures.costNa > 0 ? 'n/a' : before + figures.cost);
 
-// The cost of `lines` by the key `keyOf` gives each, costliest first, a cost n/a last.
-function costBy(lines: DailyLine[], keyOf: (line: DailyLine) => string): SpendRow[] {
+// The name of a repo for a row: the last two parts of its origin's path (`pub/level5` of
+// `https://host/pub/level5.git` and of `git@host:pub/level5.git`), else the last part of its
+// folder's path; the root is `/`, and n/a stays n/a. A repo is its origin when it has a scheme or
+// an scp-style `user@host:` start, else a folder.
+export function shortRepo(repo: string): string {
+  if (repo === 'n/a') return repo;
+  const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/]+\/(.+)$/i.exec(repo) ?? /^[^/\s@]+@[^/\s:]+:(.+)$/.exec(repo);
+  const parts = (origin ? origin[1] : repo).replace(/\/+$/, '').replace(/\.git$/, '').split('/');
+  const kept = origin ? parts.slice(-2) : parts.slice(-1);
+  return kept.join('/') || '/';
+}
+
+// A model id split for a row: the id itself as `short` and the provider, its part before the
+// first `/`, as a chip's name (`github-copilot` is `copilot`); null for an id with none.
+export function modelParts(model: string): { short: string; provider: string | null } {
+  const slash = model.indexOf('/');
+  if (model === 'n/a' || slash <= 0) return { short: model, provider: null };
+  return { short: model.slice(slash + 1), provider: model.slice(0, slash).replace(/^github-/, '') };
+}
+
+// The share of each row of `rows` in the sum of those whose cost can be read: n/a for a cost n/a.
+function sharesOf(rows: { cost: Num }[]): Num[] {
+  const total = rows.reduce((sum, { cost }) => (cost === 'n/a' ? sum : sum + cost), 0);
+  return rows.map(({ cost }) => (cost === 'n/a' ? 'n/a' : total === 0 ? 0 : cost / total));
+}
+
+// The cost of `lines` by the key `keyOf` gives each, costliest first, a cost n/a last; `short` and
+// `provider` name a key for a row.
+function costBy(lines: DailyLine[], keyOf: (line: DailyLine) => string, names: (key: string) => { short: string; provider: string | null } = (key) => ({ short: key, provider: null })): SpendRow[] {
   const costs = new Map<string, Num>();
   for (const line of lines) {
     const key = keyOf(line);
     costs.set(key, addCost(costs.get(key) ?? 0, line.figures));
   }
   const rank = (cost: Num) => (cost === 'n/a' ? -Infinity : cost);
-  return [...costs].map(([name, cost]) => ({ name, cost })).sort((a, b) => rank(b.cost) - rank(a.cost));
+  const rows = [...costs].map(([name, cost]) => ({ name, cost })).sort((a, b) => rank(b.cost) - rank(a.cost));
+  const shares = sharesOf(rows);
+  return rows.map((row, i) => ({ ...row, ...names(row.name), share: shares[i] }));
 }
 
 // What the costliest sessions need beyond the store: `shown`, the id of each session a Live card
@@ -35,7 +64,7 @@ function costliest(store: Store, from: string, to: string, { shown, hostName }: 
   return store
     .costliestIn(from, to, COSTLIEST)
     .flatMap((id) => store.summary(id) ?? [])
-    .map(({ id, title, repo, harness, host, cost }) => ({ id, title, repo, harness: HARNESS_NAMES[harness] ?? harness, host: hostName(host), cost, card: shown.get(id) ?? null }));
+    .map(({ id, title, repo, harness, host, cost }) => ({ id, title, repo, repoShort: shortRepo(repo), harness: HARNESS_NAMES[harness] ?? harness, host: hostName(host), cost, card: shown.get(id) ?? null }));
 }
 
 // The days of `range` as of `now`, as the store keeps them: its `points` (days, or months for a
@@ -48,40 +77,89 @@ function linesOf(store: Store, range: Range, now: number) {
   return { by, points: points as string[], first, last, lines: store.dailyLines(first, last) };
 }
 
+// The time one period of `range` before `now`, whose days are those the previous period spans: a
+// day, 7 days, 30 days or the twelve months before.
+function beforeNow(range: Range, now: number): number {
+  const at = new Date(now);
+  if (range === 'year') return new Date(at.getFullYear() - 1, at.getMonth(), 1, 12).getTime();
+  return new Date(at.getFullYear(), at.getMonth(), at.getDate() - { day: 1, week: 7, month: 30 }[range], 12).getTime();
+}
+
+// The change of `now` against `before` as a share of `before`: n/a when either is n/a or `before` is 0.
+const changeOf = (now: Num, before: Num): Num => (now === 'n/a' || before === 'n/a' || before === 0 ? 'n/a' : (now - before) / before);
+
+// The sum of the readable cost of `lines`, a cost n/a counted as far as it was read.
+const readableCost = (lines: DailyLine[]) => lines.reduce((sum, { figures }) => sum + figures.cost, 0);
+
+// The most models the stacked chart names, the rest being summed as `others`.
+const STACKED = 5;
+
+// The cost over time of `lines` stacked by model: see SpendChart. `points` are the keys of the
+// days or months, and `bucketOf` gives a line its key.
+function stackOf(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string, models: SpendRow[]): SpendChart {
+  const named = models.slice(0, STACKED);
+  const others = models.length > STACKED;
+  const series = [...named.map(({ name, short, provider }) => ({ name, short, provider })), ...(others ? [{ name: 'others', short: 'others', provider: null }] : [])];
+  const slot = new Map(named.map(({ name }, i) => [name, i]));
+  const buckets = new Map<string, { total: Num; values: Num[] }>(points.map((key) => [key, { total: 0, values: series.map(() => 0 as Num) }]));
+  for (const line of lines) {
+    const bucket = buckets.get(bucketOf(line));
+    if (!bucket) continue;
+    const i = slot.get(line.model) ?? series.length - 1;
+    bucket.total = addCost(bucket.total, line.figures);
+    bucket.values[i] = addCost(bucket.values[i], line.figures);
+  }
+  return { series, points: points.map((key) => ({ key, ...buckets.get(key)! })) };
+}
+
 // The Spend tab of `range` as of the epoch ms `now`: the cost, tokens and model calls of every
 // daily line of its days, the cost n/a when a model call logged none, and its cost by each day or
-// month of the range, none for Day; its cost by repo, model and harness (named as a card names it),
-// its costliest sessions (`places` names their hosts and the Live cards of those a card shows; none
-// without `places`),
-// the side calls' cost, and the Copilot calls' share of the cost.
+// month of the range stacked by its five costliest models, none for Day; its cost by repo, model
+// and harness (named as a card names it, with short names and shares), its costliest sessions
+// (`places` names their hosts and the Live cards of those a card shows; none without `places`),
+// the side calls' cost and share of the cost, the Copilot calls' share of the cost, and how the
+// cost, tokens and calls changed against the previous period.
 export function spendView(store: Store, range: Range, now: number, places: Places | null): SpendView {
   const { by, points, first, last, lines } = linesOf(store, range, now);
-  const costs = new Map<string, Num>(points.map((key: string) => [key, 0]));
+  const before = linesOf(store, range, beforeNow(range, now)).lines;
   let tokens = 0;
   let calls = 0;
   let sideCost = 0;
   let copilot = 0;
   let cost: Num = 0;
-  for (const { day, figures } of lines) {
+  for (const { figures } of lines) {
     tokens += figures.tokens;
     calls += figures.calls;
     sideCost += figures.sideCost;
     copilot += figures.copilotCost;
     cost = addCost(cost, figures);
-    const key = by === 'month' ? day.slice(0, 7) : day;
-    costs.set(key, addCost(costs.get(key) ?? 0, figures));
   }
+  const byModel = costBy(lines, (line) => line.model, modelParts);
+  const previous = before.reduce<{ cost: Num; tokens: number; calls: number }>(
+    (sum, { figures }) => ({ cost: addCost(sum.cost, figures), tokens: sum.tokens + figures.tokens, calls: sum.calls + figures.calls }),
+    { cost: 0, tokens: 0, calls: 0 },
+  );
+  // a period with no line is not a period of 0, and a change from 0 is no share
+  const had = before.length > 0;
   return {
     cost,
     tokens,
     calls,
-    chart: by === null ? null : points.map((key: string) => ({ key, v: costs.get(key)! })),
-    byRepo: costBy(lines, (line) => line.repo),
-    byModel: costBy(lines, (line) => line.model),
+    chart: by === null ? null : stackOf(lines, points, (line) => (by === 'month' ? line.day.slice(0, 7) : line.day), byModel),
+    byRepo: costBy(lines, (line) => line.repo, (repo) => ({ short: shortRepo(repo), provider: null })),
+    byModel,
     byHarness: costBy(lines, (line) => HARNESS_NAMES[line.harness] ?? line.harness),
     costliest: places ? costliest(store, first, last, places) : [],
     sideCost,
     sources: cost === 'n/a' ? { copilot: 'n/a', logged: 'n/a' } : { copilot, logged: cost - copilot },
+    previousCost: had ? previous.cost : 'n/a',
+    deltas: {
+      cost: had ? changeOf(cost, previous.cost) : 'n/a',
+      tokens: had ? changeOf(tokens, previous.tokens) : 'n/a',
+      calls: had ? changeOf(calls, previous.calls) : 'n/a',
+    },
+    costAtLeast: cost === 'n/a' ? readableCost(lines) : null,
+    sideShare: cost === 'n/a' || cost === 0 ? 'n/a' : sideCost / cost,
   };
 }
 
@@ -103,27 +181,82 @@ function hitRateOf(lines: DailyLine[]): Num {
   return read + other === 0 ? 'n/a' : read / (read + other);
 }
 
+// The tokens `lines` read from the cache, wrote to it and sent not cached: n/a without any.
+function partsOf(lines: DailyLine[]): CacheView['parts'] {
+  const [read, write, uncached] = ['read', 'write', 'uncached'].map((name) => sumOf(lines, name));
+  return read + write + uncached === 0 ? { read: 'n/a', write: 'n/a', uncached: 'n/a' } : { read, write, uncached };
+}
+
+// The cold starts of the miss cause `cause` in `lines`: their count, the tokens they wrote again
+// and their cost: n/a when a cold start of it has one n/a, none when every one is of a harness
+// that logs none, else the sum of those that have.
+function causeOf(lines: DailyLine[], cause: string) {
+  const [cold, tokens, cost, unpriced, costNa] = ['cold', 'coldTokens', 'coldCost', 'coldUnpriced', 'coldCostNa'].map((name) => sumOf(lines, `${name}${cap(cause)}`));
+  const priced: Num | null = costNa > 0 ? 'n/a' : cold === unpriced ? null : cost;
+  return { cause, cold, tokens, cost: priced };
+}
+
+// The cold starts of every cause of `lines` together: the cost n/a when a cause's is, none when
+// none is told, else the sum of those told.
+function coldOf(lines: DailyLine[]) {
+  const causes = MISS_CAUSES.map((cause: string) => causeOf(lines, cause));
+  const costs = causes.flatMap(({ cost }) => (cost === null ? [] : [cost]));
+  const cost: Num | null = costs.includes('n/a') ? 'n/a' : costs.length === 0 ? null : costs.reduce<number>((sum, one) => sum + (one as number), 0);
+  return { causes, count: causes.reduce((sum, { cold }) => sum + cold, 0), tokens: causes.reduce((sum, { tokens }) => sum + tokens, 0), cost };
+}
+
+// The cold starts of `lines` by the key `bucketOf` gives each, stacked by the causes `named`: see
+// CacheView `stack`.
+function coldStack(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string): SpendChart {
+  const named = MISS_CAUSES.filter((cause: string) => sumOf(lines, `cold${cap(cause)}`) > 0);
+  const series = named.map((name: string) => ({ name, short: cap(name), provider: null }));
+  const buckets = new Map<string, DailyLine[]>(points.map((key) => [key, []]));
+  for (const line of lines) buckets.get(bucketOf(line))?.push(line);
+  return {
+    series,
+    points: points.map((key) => {
+      const values = named.map((cause: string) => sumOf(buckets.get(key)!, `cold${cap(cause)}`));
+      return { key, total: values.reduce((sum: number, v: number) => sum + v, 0), values };
+    }),
+  };
+}
+
 // The Cache tab of `range` as of the epoch ms `now`: see CacheView.
 export function cacheView(store: Store, range: Range, now: number): CacheView {
   const { by, points, lines } = linesOf(store, range, now);
-  // a cause's cost: n/a when a cold start of it has one n/a, none when every one is of a harness
-  // that logs none, else the sum of those that have
-  const causes = MISS_CAUSES.map((cause: string) => {
-    const [cold, tokens, cost, unpriced, costNa] = ['cold', 'coldTokens', 'coldCost', 'coldUnpriced', 'coldCostNa'].map((name) => sumOf(lines, `${name}${cap(cause)}`));
-    const priced: Num | null = costNa > 0 ? 'n/a' : cold === unpriced ? null : cost;
-    return { cause, cold, tokens, cost: priced };
-  });
+  const before = linesOf(store, range, beforeNow(range, now)).lines;
+  const bucketOf = (line: DailyLine) => (by === 'month' ? line.day.slice(0, 7) : line.day);
+  const { causes, count, tokens, cost } = coldOf(lines);
+  const was = coldOf(before);
   const days = new Map<string, DailyLine[]>(points.map((key) => [key, []]));
-  for (const line of lines) days.get(by === 'month' ? line.day.slice(0, 7) : line.day)?.push(line);
+  for (const line of lines) days.get(bucketOf(line))?.push(line);
   const total = (name: string) => sumOf(lines, name);
   const unpricedNames = MISS_CAUSES.map((cause: string) => `coldUnpriced${cap(cause)}`);
+  const hitRate = hitRateOf(lines);
+  const hitRateBefore = hitRateOf(before);
+  // a period with no line is not a period of 0, and a change from 0 is no share
+  const had = before.length > 0;
+  const share = (part: number, whole: number): Num => (whole === 0 ? 'n/a' : part / whole);
   return {
-    hitRate: hitRateOf(lines),
+    hitRate,
     chart: by === null ? null : points.map((key) => ({ key, v: hitRateOf(days.get(key)!) })),
-    causes,
+    causes: causes.map((row) => ({ ...row, share: share(row.cold, count) })),
     costLeftOut: leftOutOf(lines, (line) => sumOf([line], ...unpricedNames) > 0),
-    away: AWAY_BANDS.map((band: string) => ({ band, returns: total(`returns${cap(band)}`), cold: total(`returnsCold${cap(band)}`) })),
+    away: AWAY_BANDS.map((band: string) => {
+      const [returns, cold] = [total(`returns${cap(band)}`), total(`returnsCold${cap(band)}`)];
+      return { band, returns, cold, coldShare: share(cold, returns) };
+    }),
     compactions: { idle: total('compactionsIdle'), full: total('compactionsFull'), manual: total('compactionsManual'), inferred: total('compactionsInferred') },
+    parts: partsOf(lines),
+    cold: { count, tokens, cost },
+    stack: by === null ? null : coldStack(lines, points, bucketOf),
+    previous: { hitRate: hitRateBefore },
+    deltas: {
+      hitRate: hitRate === 'n/a' || hitRateBefore === 'n/a' ? 'n/a' : hitRate - hitRateBefore,
+      cold: had ? changeOf(count, was.count) : 'n/a',
+      tokens: had ? changeOf(tokens, was.tokens) : 'n/a',
+      cost: had && cost !== null && was.cost !== null ? changeOf(cost, was.cost) : 'n/a',
+    },
   };
 }
 
@@ -168,33 +301,96 @@ const mostFirst = <T extends { model: string }>(rows: T[], value: (row: T) => Nu
   return rows.sort((a, b) => rank(b) - rank(a) || a.model.localeCompare(b.model));
 };
 
+// The times a reply-time axis names, from the 1-2-5 series of each power of ten (ms), the finest
+// series that names at most MOST_TICKS of them between the axis's ends.
+const TICK_SERIES = [[1, 2, 5], [1, 3], [1]];
+const MOST_TICKS = 4;
+
+// The log-scaled axis of the reply times `times` (ms, at least one): its round ticks from the one
+// at or under the least to the one at or over the greatest (one more when they are the same one),
+// each with its place from 0 to 1, and `at`, the place of any time.
+function replyAxis(times: number[]) {
+  const [least, most] = [Math.min(...times), Math.max(...times)];
+  const ticksOf = (series: number[]) => {
+    const found: number[] = [];
+    for (let power = Math.floor(Math.log10(least)) - 1; power <= Math.ceil(Math.log10(most)) + 1; power++) for (const k of series) found.push(k * 10 ** power);
+    const under = found.filter((ms) => ms <= least * (1 + 1e-9));
+    const over = found.filter((ms) => ms >= most * (1 - 1e-9));
+    const [from, to] = [under.at(-1)!, over[0] === under.at(-1) ? found[found.indexOf(over[0]) + 1] : over[0]];
+    return found.filter((ms) => ms >= from && ms <= to);
+  };
+  const ticks = TICK_SERIES.map(ticksOf).find((found) => found.length <= MOST_TICKS) ?? ticksOf([1]);
+  const [lo, hi] = [Math.log(ticks[0]), Math.log(ticks.at(-1)!)];
+  const at = (ms: number) => Math.min(1, Math.max(0, (Math.log(ms) - lo) / (hi - lo)));
+  return { axis: { ticks: ticks.map((ms) => ({ ms, at: at(ms) })) }, at };
+}
+
+// The failures of `lines` per bucket (`bucketOf` gives a line its key of `points`) stacked by type:
+// see HealthView's chart. Only the types that failed make a series.
+function failureStack(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string): SpendChart {
+  const names = FAILURE_TYPES.map((type: string) => TYPE_NAMES[type] ?? type);
+  const columns = FAILURE_TYPES.map((type: string) => `fail${cap(type)}`);
+  const buckets = new Map(points.map((key) => [key, columns.map(() => 0)]));
+  for (const line of lines) {
+    const bucket = buckets.get(bucketOf(line));
+    if (bucket) columns.forEach((column: string, i: number) => (bucket[i] += line.figures[column]));
+  }
+  const used = columns.map((_: string, i: number) => i).filter((i: number) => [...buckets.values()].some((values) => values[i] > 0));
+  return {
+    series: used.map((i: number) => ({ name: names[i], short: names[i], provider: null })),
+    points: points.map((key) => {
+      const values = used.map((i: number) => buckets.get(key)![i]);
+      return { key, total: values.reduce((sum: number, v: number) => sum + v, 0), values };
+    }),
+  };
+}
+
 // The Health tab of `range` as of the epoch ms `now`: see HealthView. `places` names the Orca
 // host of a failed call, as the Spend tab does; the store's key of it without.
 export function healthView(store: Store, range: Range, now: number, places: Places | null): HealthView {
-  const { first, last, lines } = linesOf(store, range, now);
+  const { by, points, first, last, lines } = linesOf(store, range, now);
+  const before = linesOf(store, range, beforeNow(range, now)).lines;
   const failures = FAILURE_TYPES.map((type: string) => `fail${cap(type)}`);
   const models = sumsBy(lines, (line) => line.model, 'calls', 'cutCalls', 'cutCost', 'cutCostNa', 'thinkingCalls', 'thinkingTokens');
-  const replies = [...store.replies(first, last)].flatMap(([model, counts]) => {
+  const found = [...store.replies(first, last)].flatMap(([model, counts]) => {
     const typical = replyQuantile(counts, 0.5);
     return typical === null ? [] : [{ model, typical, slow: replyQuantile(counts, 0.95)! }];
   });
+  const { axis, at } = found.length === 0 ? { axis: null, at: () => 0 } : replyAxis(found.flatMap(({ typical, slow }) => [typical, slow]));
+  const replies = found
+    .map(({ model, typical, slow }) => ({ model, ...modelParts(model), typical, slow, from: at(typical), to: at(slow) }))
+    .sort((a, b) => b.slow - a.slow || a.model.localeCompare(b.model));
+  const failed = sumOf(lines, ...failures);
+  const calls = sumOf(lines, 'calls') + failed;
+  const previousFailed = sumOf(before, ...failures);
+  const cutCost: Num = [...models.values()].some((sum) => sum.cutCostNa > 0) ? 'n/a' : [...models.values()].reduce((sum, row) => sum + row.cutCost, 0);
+  const thinkingRows = [...models.values()].filter((sum) => sum.thinkingCalls > 0);
   return {
-    failed: sumOf(lines, ...failures),
+    failed,
+    calls,
+    rate: calls === 0 ? 'n/a' : failed / calls,
+    // a period with no line is not a period of 0
+    previousFailed: before.length > 0 ? previousFailed : 'n/a',
+    change: before.length > 0 ? changeOf(failed, previousFailed) : 'n/a',
+    chart: by === null ? null : failureStack(lines, points, (line) => (by === 'month' ? line.day.slice(0, 7) : line.day)),
     byType: ranked(FAILURE_TYPES.map((type: string, i: number) => [TYPE_NAMES[type] ?? type, sumOf(lines, failures[i])] as [string, number])),
     byHost: failedBy(lines, (line) => (places ? places.hostName(line.host) : line.host), failures),
     byProvider: failedBy(lines, (line) => providerOf(line.model), failures),
     retries: sumOf(lines, 'retries'),
     retriesLeftOut: leftOutOf(lines, (line) => line.harness === 'claude'),
-    replies: replies.sort((a, b) => a.model.localeCompare(b.model)),
+    replies,
+    axis,
     cut: mostFirst(
-      [...models].filter(([, sum]) => sum.cutCalls > 0).map(([model, sum]) => ({ model, calls: sum.cutCalls, cost: sum.cutCostNa > 0 ? ('n/a' as Num) : sum.cutCost })),
+      [...models].filter(([, sum]) => sum.cutCalls > 0).map(([model, sum]) => ({ model, ...modelParts(model), calls: sum.cutCalls, cost: sum.cutCostNa > 0 ? ('n/a' as Num) : sum.cutCost })),
       (row) => row.calls,
     ),
+    cutTotal: { calls: sumOf(lines, 'cutCalls'), cost: cutCost },
     cutLeftOut: leftOutOf(lines, (line) => line.harness === 'claude' && line.figures.cutCostNa > 0),
     thinking: mostFirst(
-      [...models].filter(([, sum]) => sum.calls > 0).map(([model, sum]) => ({ model, tokens: sum.thinkingCalls === 0 ? ('n/a' as Num) : sum.thinkingTokens })),
+      [...models].filter(([, sum]) => sum.calls > 0).map(([model, sum]) => ({ model, ...modelParts(model), tokens: sum.thinkingCalls === 0 ? ('n/a' as Num) : sum.thinkingTokens })),
       (row) => row.tokens,
     ),
+    thinkingTotal: thinkingRows.length === 0 ? 'n/a' : thinkingRows.reduce((sum, row) => sum + row.thinkingTokens, 0),
     thinkingLeftOut: leftOutOf(lines, (line) => line.harness === 'omp'),
   };
 }

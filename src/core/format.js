@@ -11,6 +11,22 @@ export function formatTokens(tokens) {
   return thousands < 1e3 ? `${thousands}k` : `${+(tokens / 1e6).toFixed(1)}M`;
 }
 
+const COMPACT_UNITS = ['', 'k', 'M', 'B', 'T'];
+
+// A count as a tile writes it, to three figures with the unit's letter: 224000 is "224k",
+// 1200000 is "1.2M", 9670000000 is "9.67B"; under a thousand as it is. Takes a number or 'n/a'.
+export function formatCompact(n) {
+  if (n === NA) return NA;
+  let unit = 0;
+  let scaled = n;
+  // a value that rounds to 1000 of its unit is one of the next
+  while (unit < COMPACT_UNITS.length - 1 && Math.abs(scaled) >= 999.5) {
+    scaled /= 1e3;
+    unit += 1;
+  }
+  return unit === 0 ? String(Math.round(scaled)) : `${Number(scaled.toPrecision(3))}${COMPACT_UNITS[unit]}`;
+}
+
 // A share of 1 as the card writes a percent: 0.25 is "25%". Takes a number or 'n/a'.
 export function formatPercent(share) {
   return share === NA ? NA : `${Math.round(share * 100)}%`;

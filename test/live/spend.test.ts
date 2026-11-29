@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { setEnv } from '../helpers/env.ts';
 import { rangeOf } from '../helpers/history.ts';
 import { ompSession, spent, type OmpCall } from '../helpers/live.ts';
-import { attr, figure, listOf, parts, text } from '../helpers/markup.ts';
+import { attr, figure, barsOf, exactFigure, parts, text } from '../helpers/markup.ts';
 import { withCopilotPrices } from '../helpers/prices.ts';
 
 // The clock of these tests: 2026-11-28 15:00, in UTC unless a test sets another time zone.
@@ -73,14 +73,14 @@ test('Eight repos', async () => {
   const costs = { r1: 8, r2: 7, r3: 6, r4: 5, r5: 4, r6: 3, r7: 2, r8: 1 };
   const { html } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: reposSpent(costs) });
 
-  assert.deepEqual(listOf(html, 'repo'), ['r1 $8.00', 'r2 $7.00', 'r3 $6.00', 'r4 $5.00', 'r5 $4.00', 'r6 $3.00', 'others $3.00']);
-  assert.deepEqual(listOf(html, 'harness'), ['omp $36.00']);
+  assert.deepEqual(barsOf(html, 'repo'), ['r1 $8.00', 'r2 $7.00', 'r3 $6.00', 'r4 $5.00', 'r5 $4.00', 'r6 $3.00', 'others $3.00']);
+  assert.deepEqual(barsOf(html, 'harness'), ['omp $36.00']);
 });
 
 test('a repo with markup is shown as text', async () => {
   const { html } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: reposSpent({ 'a<b&c': 1 }) });
 
-  assert.deepEqual(listOf(html, 'repo'), ['a<b&c $1.00']);
+  assert.deepEqual(barsOf(html, 'repo'), ['a<b&c $1.00']);
   assert.match(parts(html, 'data-list', 'repo')[0], /a&lt;b&amp;c/);
 });
 
@@ -98,7 +98,7 @@ test('Side calls on the Spend tab', async () => {
 
   assert.equal(figure(html, 'cost'), '$2.06');
   assert.equal(figure(html, 'sideCost'), '$0.06');
-  assert.deepEqual(listOf(html, 'model'), ['anthropic/claude-opus-5.5 $2.00', 'anthropic/claude-haiku-5.5 $0.06']);
+  assert.deepEqual(barsOf(html, 'model'), ['anthropic/claude-opus-5.5 $2.00', 'anthropic/claude-haiku-5.5 $0.06']);
   // no Copilot part: the cost says nothing of where it comes from
   assert.doesNotMatch(text(html), /GitHub prices|logged it/);
 });

@@ -19,7 +19,7 @@ import { opencodeSession, workspace } from '../helpers/agent-cards.ts';
 import { tempHome } from '../helpers/files.ts';
 import { caughtUp } from '../helpers/history.ts';
 import { claudeSession, FIX, folderOf, ompCompactsAt, ompSession, ompSubAgent, ompWindow, type OmpCall, open, openLive, openOnFleet, until } from '../helpers/live.ts';
-import { attr, figure, listOf, parts, text } from '../helpers/markup.ts';
+import { attr, figure, barsOf, exactFigure, parts, text } from '../helpers/markup.ts';
 import { DEVBOX, DEVBOX_HOST, DEVBOX_LISTS, environmentListOf, hostListOf, LOCAL_HOST } from '../helpers/orca-answers.ts';
 import type { HostWorkspace } from '../helpers/orca-host.ts';
 import { withCopilotPrices } from '../helpers/prices.ts';
@@ -78,8 +78,8 @@ test('costs end to end', async () => {
   await caughtUp(home);
   await opened.openTab('spend', 'week');
   const html = opened.html();
-  assert.deepEqual(listOf(html, 'harness'), ['Claude Code $1.80', 'omp $0.67']);
-  assert.deepEqual(listOf(html, 'model'), [
+  assert.deepEqual(barsOf(html, 'harness'), ['Claude Code $1.80', 'omp $0.67']);
+  assert.deepEqual(barsOf(html, 'model'), [
     'claude-opus-5-5 $1.50',
     'anthropic/claude-opus-5.5 $0.40',
     'claude-sonnet-5 $0.30',
@@ -133,7 +133,7 @@ test('every Orca host end to end', async () => {
   await opened.openTab('spend', 'month');
 
   const html = opened.html();
-  assert.deepEqual(listOf(html, 'harness'), ['omp $3.00', 'Claude Code $0.50', 'opencode $0.30']);
+  assert.deepEqual(barsOf(html, 'harness'), ['omp $3.00', 'Claude Code $0.50', 'opencode $0.30']);
   assert.equal(figure(html, 'cost'), '$3.80');
   const [notRead, ...more] = parts(html, 'data-part', 'not-read');
   assert.ok(notRead !== undefined && more.length === 0, html);
@@ -317,13 +317,14 @@ test('the Cache tab end to end', async () => {
     assert.equal(figure(html, 'away-to60'), '1 return · 1 cold');
     assert.equal(figure(html, 'away-over60'), '1 return · 1 cold');
     // the compaction kinds: omp's inferred, Claude Code's and one of opencode's by reason `auto`, and one `manual`
-    assert.equal(figure(html, 'compactions'), '3 context full · 1 manual');
+    assert.equal(figure(html, 'compactions'), '3 context full 0 idle 1 manual');
     assert.equal(parts(html, 'data-part', 'inferred').length, 1);
     // a hint per cause but other
     const hints = parts(html, 'data-part', 'hint');
     assert.deepEqual(hints.map((hint) => attr(hint, 'data-cause')).sort(), ['compaction', 'expired', 'model', 'thinking']);
     const expired = hints.find((hint) => attr(hint, 'data-cause') === 'expired')!;
-    assert.equal(text(expired), '2 cold starts after the cache expired: avoiding them would have saved up to $0.10 estimate');
+    assert.match(text(expired), /^2 cold starts after the cache expired/);
+    assert.equal(figure(expired, 'hint-expired'), '$0.10');
     assert.equal(parts(expired, 'data-estimate').length, 1);
   };
   drawn();

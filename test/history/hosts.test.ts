@@ -23,7 +23,7 @@ import { setEnv, useTempHome } from '../helpers/env.ts';
 import { tempHome } from '../helpers/files.ts';
 import { caughtUp, rangeOf, storeOf } from '../helpers/history.ts';
 import { mountOn, ompSession, spent } from '../helpers/live.ts';
-import { figure, listOf, parts, text } from '../helpers/markup.ts';
+import { figure, barsOf, exactFigure, parts, text } from '../helpers/markup.ts';
 import { DEVBOX, DEVBOX_HOST, environmentListOf, JEFF_LISTS, JEFF_SERVER_ENVIRONMENTS, JEFF_TARGET, LOCAL_HOST, hostListOf, STARFISH_LISTS } from '../helpers/orca-answers.ts';
 import { withCopilotPrices } from '../helpers/prices.ts';
 import { readOnlyLine, ZSTD_PIPE } from '../helpers/read-only.ts';
@@ -106,7 +106,7 @@ test('Session no Orca agent links to', async () => {
 test('One origin on two Orca hosts', async () => {
   const { html, calls } = await oneOriginOnTwoHosts();
 
-  assert.deepEqual(listOf(html, 'repo'), [`${ORIGIN} $3.00`]);
+  assert.deepEqual(barsOf(html, 'repo'), [`${ORIGIN} $3.00`]);
   assert.ok(calls.ssh().length > 0);
   assert.deepEqual(calls.ssh().filter((args) => args[0] !== 'starfish-bs' || !readOnlyLine(args.at(-1)!)), []);
 });
@@ -125,7 +125,7 @@ test('One repo on two Orca hosts', async () => {
       { host: machineKeyOf(remoteHome), repo: ORIGIN, harness: 'omp', model, cost: 2 },
     ],
   );
-  assert.deepEqual(listOf(html, 'repo'), [`${ORIGIN} $3.00`]);
+  assert.deepEqual(barsOf(html, 'repo'), [`${ORIGIN} $3.00`]);
 });
 
 // The SSH target `jeff` and the paired server `jeff-server` deployed over it, as this Mac's Orca

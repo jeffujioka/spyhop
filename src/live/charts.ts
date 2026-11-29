@@ -3,7 +3,8 @@
 // context; on the session screen, the context over the whole session,
 // the tokens of each model call, the cost, and the bars of its sub-agents on one time axis; on
 // the Trace, its lanes on one time axis (`laneChart`); on a
-// range tab, a figure by day or month (`rangeChart`). A
+// range tab, a figure by day or month (`rangeChart`), or a cost by day or month stacked by what
+// spent it (`stackedChart`). A
 // chart is an SVG as wide as its box (`width="100%"` over a `viewBox` 360 wide, stretched with
 // `preserveAspectRatio="none"`) with no text of its own: its headline, times, labels and notes are
 // HTML around it. Its colours come from the stylesheet (src/live/style.ts), by its classes and
@@ -30,8 +31,8 @@ import {
 } from '../core/format.js';
 import { groupPoints, MINUTE_MS } from '../core/series.js';
 import { BURN_NAMED } from '../fleet.ts';
-import type { BurnCard, Num, Point, RangePoint, SessionView, SubAgentView } from '../protocol.ts';
-import { esc, num } from './html.ts';
+import type { BurnCard, Num, Point, RangePoint, SessionView, SpendChart, SubAgentView } from '../protocol.ts';
+import { esc, kindOf, num } from './html.ts';
 import { levelOf } from './levels.ts';
 
 // Width of every chart's viewBox, and the heights of the spark line's and the session charts'.
@@ -489,16 +490,41 @@ export function burnChart(layers: BurnCard['layers'], endMs: number): string {
 // point's box giving its day or month and its value as `format` writes it; the scale's labels
 // are written by `label`, as a Live chart of the same figure writes them (`usdLabel` for a cost).
 // A point carries its key, its value and the local start of its day or month (`data-t`); one
-// whose value is n/a has no dot, and the line breaks there.
-export function rangeChart(name: string, points: RangePoint[], format: (v: number) => string, label: (v: number, step: number) => string): string {
+// whose value is n/a has no dot, and the line breaks there. `opts.area` fills each run of points
+// between the line and the scale's 0, and `opts.top` fixes the scale's highest value (1 for a
+// share) instead of the highest point's.
+export function rangeChart(
+  name: string,
+  points: RangePoint[],
+  format: (v: number) => string,
+  label: (v: number, step: number) => string,
+  opts: { area?: boolean; top?: number } = {},
+): string {
   const days = points[0]?.key.length === 10;
   const times = points.map(({ key }) => {
     const [year, month, day = 1] = key.split('-').map(Number);
     return new Date(year, month - 1, day).getTime();
   });
   const x = timeScale(times);
-  const scale = scaleOf(RANGE_HEIGHT, Math.max(0, ...points.flatMap(({ v }) => (v === 'n/a' ? [] : [v]))), label);
+  const scale = scaleOf(RANGE_HEIGHT, opts.top ?? Math.max(0, ...points.flatMap(({ v }) => (v === 'n/a' ? [] : [v]))), label);
   const { y } = scale;
+  // each run of points without a gap, drawn as a closed path down to the scale's 0 when it has two or more
+  const runs: number[][] = [];
+  let open = false;
+  points.forEach(({ v }, i) => {
+    if (v === 'n/a') open = false;
+    else {
+      if (!open) runs.push([]);
+      open = true;
+      runs.at(-1)!.push(i);
+    }
+  });
+  const area = opts.area
+    ? `<g data-area>${runs
+        .filter((run) => run.length > 1)
+        .map((run) => `<path d="M${x(times[run[0]])} ${y(0)} ${run.map((i) => `L${x(times[i])} ${y(points[i].v as number)}`).join(' ')} L${x(times[run.at(-1)!])} ${y(0)} Z"/>`)
+        .join('')}</g>`
+    : '';
   const xy = points.map(({ v }, i) => (v === 'n/a' ? null : `${x(times[i])} ${y(v)}`));
   const line = xy.flatMap((point, i) => (point === null ? [] : [`${xy[i - 1] ? 'L' : 'M'}${point}`])).join(' ');
   const dots = points
@@ -516,7 +542,80 @@ export function rangeChart(name: string, points: RangePoint[], format: (v: numbe
   );
   const every = Math.ceil(points.length / 5);
   const marks = points.flatMap(({ key }, i) => (i % every === 0 ? [{ t: times[i], x: x(times[i]), label: days ? formatDayShort(key) : formatMonthShort(key) }] : []));
-  return plot(name, `${svgOf(`range-${name}`, RANGE_HEIGHT)}${scale.lines}<path d="${line}"/>${dots}${hover.crosses}</svg>`, scale.labels + hover.boxes) + timesRow(marks);
+  return plot(name, `${svgOf(`range-${name}`, RANGE_HEIGHT)}${scale.lines}${area}<path d="${line}"/>${dots}${hover.crosses}</svg>`, scale.labels + hover.boxes) + timesRow(marks);
+}
+
+// The widest a column of a stacked chart is, in the chart's units, however few its points.
+const COLUMN_MAX = 26;
+
+// The longest a series' name is in a box of the stacked chart, an ellipsis counted; the key under
+// the chart keeps the whole name.
+const STACK_BOX_NAME = 14;
+
+// The chart over time of a range tab (`range-<name>`) whose points are stacked columns: a column
+// per day or month of `chart`, oldest first, each series (a model) a block of it in the colour of
+// its place (`k-s1`.., `k-others`), the first at the bottom, on a round scale as `rangeChart`'s,
+// at most five column marks under it (`22 Nov`, `Dec`), and a key of each series' name with its
+// colour. A point's box gives its day or month and each series' value there as `format` writes it
+// (n/a drawn no block), and the total when two series make it; a point carries its key, its total
+// and the local start of its day or month (`data-t`) as `rangeChart`'s do, and has no dot. The
+// scale's labels are written by `label`. `colours`, when given, are the classes of the series' colours, in
+// place of those of their order, so that a series keeps its colour when another has none. '' without a point.
+export function stackedChart(name: string, { series, points }: SpendChart, format: (v: number) => string, label: (v: number, step: number) => string, colours?: string[]): string {
+  if (points.length === 0) return '';
+  const days = points[0].key.length === 10;
+  const times = points.map(({ key }) => {
+    const [year, month, day = 1] = key.split('-').map(Number);
+    return new Date(year, month - 1, day).getTime();
+  });
+  const slot = WIDTH / points.length;
+  const width = Math.min(slot * 0.7, COLUMN_MAX);
+  const centre = (i: number) => at(slot * (i + 0.5));
+  const known = (v: Num) => (v === 'n/a' ? 0 : v);
+  const stacked = points.map(({ values }) => values.reduce<number>((sum, v) => sum + known(v), 0));
+  const scale = scaleOf(RANGE_HEIGHT, Math.max(0, ...stacked), label);
+  const { y } = scale;
+  const kinds = series.map(({ name: own }, k) => colours?.[k] ?? kindOf(k, own));
+  const layers = series
+    .map(({ name: own }, k) => {
+      const blocks = points.flatMap(({ values }, i) => {
+        const v = values[k];
+        if (v === 'n/a' || v <= 0) return [];
+        const below = values.slice(0, k).reduce<number>((sum, lower) => sum + known(lower), 0);
+        const [top, bottom] = [y(below + v), y(below)];
+        return [`<rect x="${at(centre(i) - width / 2)}" y="${top}" width="${at(width)}" height="${at(bottom - top)}"/>`];
+      });
+      return `<g data-layer="${esc(own)}" class="${kinds[k]}">${blocks.join('')}</g>`;
+    })
+    .join('');
+  const markers = points
+    .map(({ key, total }, i) => `<path data-key="${key}" data-t="${times[i]}" data-v="${total === 'n/a' ? total : valueText(total)}" d="M${centre(i)} ${y(stacked[i])} L${centre(i)} ${y(stacked[i])}"/>`)
+    .join('');
+  const boxName = (text: string) => {
+    const chars = Array.from(text);
+    return chars.length > STACK_BOX_NAME ? `${chars.slice(0, STACK_BOX_NAME - 1).join('').trimEnd()}…` : text;
+  };
+  const hover = hovers(
+    RANGE_HEIGHT,
+    points.map(({ key, total, values }, i) => {
+      const rows = series.flatMap(({ short }, k): Row[] => (values[k] === 'n/a' || values[k] > 0 ? [[boxName(short), orNa(values[k], format), kinds[k]]] : []));
+      return {
+        t: times[i],
+        x: centre(i),
+        dots: [],
+        head: days ? formatDayMonth(key) : formatMonthYear(key),
+        rows: rows.length > 1 || rows.length === 0 ? [...rows, ['total', orNa(total, format)] as Row] : rows,
+      };
+    }),
+  );
+  const every = Math.ceil(points.length / 5);
+  const marks = points.flatMap(({ key }, i) => (i % every === 0 ? [{ t: times[i], x: centre(i), label: days ? formatDayShort(key) : formatMonthShort(key) }] : []));
+  const keys = series.map(({ name: own, short, provider }, k) => `<span title="${esc(own)}"><i class="${kinds[k]}"></i>${esc(provider ? `${provider} ${short}` : short)}</span>`).join('');
+  return (
+    plot(name, `${svgOf(`range-${name}`, RANGE_HEIGHT, ' data-stacked')}${scale.lines}${layers}${markers}${hover.crosses}</svg>`, scale.labels + hover.boxes) +
+    timesRow(marks) +
+    `<div class="row key muted">${keys}</div>`
+  );
 }
 
 // The bars of the sub-agents `agents`, in their order, each on its own line of one time axis that
