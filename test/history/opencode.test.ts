@@ -8,25 +8,38 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, test } from 'node:test';
+import { afterEach, mock, test } from 'node:test';
 import { dayOf, midnightBefore } from '../../src/core/days.js';
 import { historyRowsQuery, SCHEMA_QUERY, select, sessionsIn } from '../../src/core/providers/opencode-sources.js';
 import { run, runBytes } from '../../src/exec.ts';
 import { createCatchUp, OPENCODE_OPEN_DAYS } from '../../src/history/catch-up.ts';
 import { openStore, type Store } from '../../src/history/store.ts';
-import { opencodeDatabase, opencodeSession, sqlText } from '../helpers/agent-cards.ts';
+import { NOW, opencodeDatabase, opencodeSession, sqlText } from '../helpers/agent-cards.ts';
 import { setEnv, useTempHome } from '../helpers/env.ts';
 import { tempHome } from '../helpers/files.ts';
 import { rangeOf, storeOf } from '../helpers/history.ts';
 import { claudeSession, ompSession, ompSubAgent, type OmpCall } from '../helpers/live.ts';
-import { figure, listOf } from '../helpers/markup.ts';
+import { figure, barsOf, exactFigure } from '../helpers/markup.ts';
 import { STARFISH_LISTS } from '../helpers/orca-answers.ts';
 import { withCopilotPrices } from '../helpers/prices.ts';
+
+// A test of the catch-ups runs in UTC at the clock's time NOW, set before its first line: a day
+// named in it (`dayOf`) is read in the time zone the catch-up reads it in, and the days a catch-up
+// reads again from are those before the clock's today, so neither depends on the hour or the zone
+// the suite runs in.
+function catchUpTest(name: string, body: () => Promise<void>) {
+  test(name, async () => {
+    setEnv('TZ', 'UTC');
+    mock.timers.enable({ apis: ['Date'], now: NOW });
+    await body();
+  });
+}
 
 let store: Store | undefined;
 afterEach(() => {
   store?.close();
   store = undefined;
+  mock.timers.reset();
 });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -37,11 +50,10 @@ const cents = (usd: number) => Math.round(usd * 100) / 100;
 // One opencode call of 100 tokens sent fresh and 50 output.
 const ONE_CALL = [{ uncached: 100, read: 0, write: 0, output: 50 }];
 
-// A catch-up of a new temporary home in UTC, whose opencode database `write` makes, then another
+// A catch-up of a new temporary home, whose opencode database `write` makes, then another
 // once `between` has changed it; the lines of opencode the store then holds of the day `day`
 // (`session`, `repo`, `cost`, `tokens`, `calls`), and what the catch-ups logged.
 async function twoCatchUps(write: (home: string) => void, between: (home: string) => void, day: string) {
-  setEnv('TZ', 'UTC');
   const home = useTempHome();
   write(home);
   const logs: string[] = [];
@@ -75,19 +87,18 @@ async function updatedCallOf(days: number) {
   return cents(lines.reduce((sum, { cost }) => sum + cost, 0));
 }
 
-test('Change within 10 days', async () => {
+catchUpTest('Change within 10 days', async () => {
   assert.equal(await updatedCallOf(3), 0.8);
 });
 
-test('Change after 10 days', async () => {
+catchUpTest('Change after 10 days', async () => {
   assert.equal(await updatedCallOf(12), 0.2);
 });
 
 // A guard of the days, no scenario of the spec: a call counts on the day it was created, the day
 // a catch-up reads it again by, so one that runs across the midnight the catch-ups read again
 // from keeps its cost.
-test('an opencode call across the midnight read again from keeps its cost', async () => {
-  setEnv('TZ', 'UTC');
+catchUpTest('an opencode call across the midnight read again from keeps its cost', async () => {
   const created = midnightBefore(Date.now(), OPENCODE_OPEN_DAYS) - 10_000;
   const call = { uncached: 100, read: 0, write: 0, output: 50, took: 20_000 };
   const { lines } = await twoCatchUps(
@@ -101,7 +112,7 @@ test('an opencode call across the midnight read again from keeps its cost', asyn
 // A guard of the repos, no scenario of the spec: a session's folder keeps the repo git gave when
 // it was first read, as a session file does, though its calls are read again: a worktree is
 // often deleted once merged.
-test("an opencode folder's repo is the one first read", async () => {
+catchUpTest("an opencode folder's repo is the one first read", async () => {
   const last = Date.now() - 3 * DAY_MS;
   const origin = 'git@github.com:jeffujioka/web.git';
   const { lines } = await twoCatchUps(
@@ -122,7 +133,7 @@ test("an opencode folder's repo is the one first read", async () => {
 
 // A guard of the sessions, no scenario of the spec: a sub-agent's calls count in its root
 // session, in the repo of its own folder.
-test("an opencode sub-agent's calls count in its root session", async () => {
+catchUpTest("an opencode sub-agent's calls count in its root session", async () => {
   const last = Date.now() - 3 * DAY_MS;
   const { home, lines } = await twoCatchUps(
     (home) => {
@@ -151,7 +162,7 @@ test("an opencode sub-agent's calls count in its root session", async () => {
 
 // A guard of the tokens, no scenario of the spec: a call counts the tokens the live reader
 // counts of it (src/core/providers/opencode.js), none when one of its parts is not logged.
-test('an opencode call without all its token parts counts no tokens, as live', async () => {
+catchUpTest('an opencode call without all its token parts counts no tokens, as live', async () => {
   const last = Date.now() - 3 * DAY_MS;
   const { lines } = await twoCatchUps(
     (home) => {
@@ -172,13 +183,13 @@ function databaseFile(home: string, text: string) {
 
 // A guard of the log, no scenario of the spec: a database there that sqlite3 cannot read is
 // written to the log, once a catch-up.
-test('an opencode database that cannot be read is logged', async () => {
+catchUpTest('an opencode database that cannot be read is logged', async () => {
   const { logs } = await twoCatchUps((home) => databaseFile(home, 'not a database'), () => {}, '');
   assert.equal(logs.filter((line) => line.includes('opencode.db')).length, 2, JSON.stringify(logs));
 });
 
 // A guard of the log, no scenario of the spec: a host without opencode's database logs nothing.
-test('a host without an opencode database logs nothing', async () => {
+catchUpTest('a host without an opencode database logs nothing', async () => {
   const { logs } = await twoCatchUps(() => {}, () => {}, '');
   assert.deepEqual(logs, []);
 });
@@ -229,7 +240,7 @@ test('Two harnesses on two Orca hosts', async () => {
   });
 
   assert.equal(figure(html, 'cost'), '$4.00');
-  assert.equal(figure(html, 'tokens'), '2,500,000');
+  assert.equal(exactFigure(html, 'tokens'), '2,500,000');
   assert.equal(figure(html, 'calls'), '150');
 });
 
@@ -246,5 +257,5 @@ test('Models with their provider', async () => {
     },
   });
 
-  assert.deepEqual(listOf(html, 'model').map((row) => row.replace(/ \$[\d.,]+$/, '')), ['claude-opus-5-5', 'anthropic/claude-opus-5.5', 'github-copilot/claude-opus-5.5']);
+  assert.deepEqual(barsOf(html, 'model').map((row) => row.replace(/ \$[\d.,]+$/, '')), ['claude-opus-5-5', 'anthropic/claude-opus-5.5', 'github-copilot/claude-opus-5.5']);
 });

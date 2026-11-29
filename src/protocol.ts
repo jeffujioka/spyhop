@@ -177,14 +177,26 @@ export type RangeTab = 'spend' | 'cache' | 'health';
 // its value there.
 export type RangePoint = { key: string; v: Num };
 
-// A row of a Spend tab's list: what it is of (a repo, a model, a harness) and its cost.
-export type SpendRow = { name: string; cost: Num };
+// A row of a Spend tab's list: what it is of (a repo, a model, a harness) by its full `name`, its
+// `short` name for a row, the `provider` of a model as a short chip name (null for the others and
+// for a model that has none), its cost and its `share` of the list's readable cost, 0..1 (n/a for
+// a row whose cost is n/a); the shares of a list sum to 1.
+export type SpendRow = { name: string; short: string; provider: string | null; cost: Num; share: Num };
+
+// A series of the Spend tab's stacked chart: a model as a row names it, or `others` for the rest.
+export type StackSeries = { name: string; short: string; provider: string | null };
+
+// The Spend tab's cost over time, stacked: the `series` (the five costliest models of the range,
+// costliest first, then `others` when there are more), and a point per day or month: its `key`,
+// its `total` cost (n/a when a call of it logged none) and the cost of each series in it, in the
+// order of `series` (n/a likewise).
+export type SpendChart = { series: StackSeries[]; points: { key: string; total: Num; values: Num[] }[] };
 
 // A row of the Spend tab's costliest sessions: the session's id (`<host>\0<harness>\0<main file or
-// opencode root id>`), title, repo, harness, the Orca host's name and whole cost, with its
+// opencode root id>`), title, repo (and its short name), harness, the Orca host's name and whole cost, with its
 // sub-agents'; `card`: the id of the Live card of the session, null for a past session, which has
 // none.
-export type CostlySession = { id: string; title: string; repo: string; harness: string; host: string; cost: Num; card: string | null };
+export type CostlySession = { id: string; title: string; repo: string; repoShort: string; harness: string; host: string; cost: Num; card: string | null };
 
 // The Spend tab of a range (src/history/views.ts), over every session the history store holds,
 // sub-agents included: its cost (n/a when a model call of it logged none), tokens and model calls,
@@ -193,19 +205,29 @@ export type CostlySession = { id: string; title: string; repo: string; harness: 
 // COSTLIEST costliest sessions that logged a model call in the range, costliest first, a cost n/a
 // last; the cost of omp's
 // side calls; and where the cost comes from, the Copilot calls' cost from the Copilot price table
-// and the rest as the harnesses logged it (both n/a when the cost is). Every figure n/a, the lists
-// empty, no chart and no sources when the store cannot be opened.
+// and the rest as the harnesses logged it (both n/a when the cost is); the cost of the previous
+// period of the same length (Day: yesterday; Week and Month: the 7 or 30 days before; Year: the
+// twelve months before), and the `deltas` of the cost, tokens and calls against it, each a change
+// as a share of the previous (0.5 is 50% up), n/a when the previous period holds no line, a figure
+// of it is 0 or n/a, or this period's cost is n/a; `costAtLeast`: what could be read of a cost
+// that is n/a (null when it is not); and the side calls' share of the cost (n/a without a cost
+// to share). Every figure n/a, the lists empty, no chart and no sources when the store cannot be
+// opened.
 export type SpendView = {
   cost: Num;
   tokens: Num;
   calls: Num;
-  chart: RangePoint[] | null;
+  chart: SpendChart | null;
   byRepo: SpendRow[];
   byModel: SpendRow[];
   byHarness: SpendRow[];
   costliest: CostlySession[];
   sideCost: Num;
   sources: { copilot: Num; logged: Num } | null;
+  previousCost: Num;
+  deltas: { cost: Num; tokens: Num; calls: Num };
+  costAtLeast: number | null;
+  sideShare: Num;
 };
 
 // The Cache tab of a range (src/history/views.ts): its cache hit rate, read over what the model
@@ -216,35 +238,72 @@ export type SpendView = {
 // whose cold starts the cost leaves out; for each time away (`under5`, `to60`, `over60`) its
 // returns and how many found the cache cold; and the compactions by kind, `inferred` of them told
 // apart by inference. Every figure n/a, no chart, when the store cannot be opened or read.
+//
+// What the tab draws beyond them: `parts`, the tokens read from the cache, written to it and sent
+// not cached, which the hit rate is the first of; each cause's `share` of the cold starts (n/a
+// without any); `cold`, the cold starts of every cause: their count, the tokens they wrote again
+// and their cost (n/a when a cause's is, null when no cold start has one); `stack`, the cold
+// starts by day or month stacked by cause (only the causes that have any, null for Day), each
+// point's values counting those of its series; each time away's `coldShare` of its returns;
+// `previous`, the hit rate of the previous period of the same length (n/a without a call), and
+// `deltas`, the change against it: of the hit rate in points of 1 (not as a share of it), of the
+// cold starts, the tokens they wrote again and their cost as a share of the previous period's,
+// each n/a when either is n/a or the previous is 0 or has no day.
 export type CacheView = {
   hitRate: Num;
   chart: RangePoint[] | null;
-  causes: { cause: string; cold: Num; tokens: Num; cost: Num | null }[];
+  causes: { cause: string; cold: Num; tokens: Num; cost: Num | null; share: Num }[];
   costLeftOut: string[];
-  away: { band: string; returns: Num; cold: Num }[];
+  away: { band: string; returns: Num; cold: Num; coldShare: Num }[];
   compactions: { idle: Num; full: Num; manual: Num; inferred: Num };
+  parts: { read: Num; write: Num; uncached: Num };
+  cold: { count: Num; tokens: Num; cost: Num | null };
+  stack: SpendChart | null;
+  previous: { hitRate: Num };
+  deltas: { hitRate: Num; cold: Num; tokens: Num; cost: Num };
 };
 
 // The Health tab of a range (src/history/views.ts): `failed`, its failed model calls, and them by
 // type (`network`, `auth`, `notFound`, `rateLimit`, `server`, `other`), by Orca host (named as the
 // Spend tab names it) and by provider (the model's part before the `/`, else `n/a`), each list the
-// rows there are, most calls first, equal counts by type order (types) or by name (hosts, providers); `retries`: the model calls that failed and then succeeded on a
-// retry, `retriesLeftOut`: the harnesses that log none; per model, by model name, the `typical` (median)
-// and `slow` (95th percentile) reply time in ms of the calls that ended without failure, the calls
-// `cut` at the maximum length with their cost (n/a when one of them logged none), most calls first, equal counts by model name, and the thinking
-// `tokens` (n/a for a model that logged none); `cutLeftOut` and `thinkingLeftOut`: the harnesses
-// whose figure leaves them out. Every figure n/a, no row, when the store cannot be opened or read.
+// rows there are, most calls first, equal counts by type order (types) or by name (hosts, providers);
+// `calls`: every model call made, the failed ones too, and `rate`: the failed share of them (n/a
+// without a call); `previousFailed` and `change`: the failed calls of the previous period of the
+// same length (Day: yesterday; Week and Month: the 7 or 30 days before; Year: the twelve months
+// before) and the change against it as a share of it (0.5 is 50% up), n/a when the previous period
+// holds no line or no failed call, or the figure is n/a; `chart`: the failed calls by day or month
+// stacked by type, only the types that failed in the range, in the order of the types, each bucket's
+// total the sum of its values and all of them the failed figure, null for Day; `retries`: the model
+// calls that failed and then succeeded on a retry, `retriesLeftOut`: the harnesses that log none;
+// per model, slowest first (equal by model name), the `typical` (median) and `slow` (95th
+// percentile) reply time in ms of the calls that ended without failure, with the model's `short`
+// name and `provider` chip as the Spend tab's models have, and the places `from` and `to` of those
+// two times on `axis`, one log-scaled time axis for all models from 0 to 1, whose `ticks` are the
+// round times (`ms`) it names and their place `at`, null without a reply time; `cut`: the calls cut
+// at the maximum length with their cost (n/a when one of them logged none), most calls first,
+// equal counts by model name (each with its `short` name and `provider` chip), and `cutTotal` their sum; the thinking `tokens` (n/a for a model that
+// logged none) and `thinkingTotal` their sum (n/a when no model logged any); `cutLeftOut` and
+// `thinkingLeftOut`: the harnesses whose figure leaves them out. Every figure n/a, no row, when
+// the store cannot be opened or read.
 export type HealthView = {
   failed: Num;
+  calls: Num;
+  rate: Num;
+  previousFailed: Num;
+  change: Num;
+  chart: SpendChart | null;
   byType: { name: string; count: number }[];
   byHost: { name: string; count: number }[];
   byProvider: { name: string; count: number }[];
   retries: Num;
   retriesLeftOut: string[];
-  replies: { model: string; typical: Num; slow: Num }[];
-  cut: { model: string; calls: number; cost: Num }[];
+  replies: { model: string; short: string; provider: string | null; typical: Num; slow: Num; from: number; to: number }[];
+  axis: { ticks: { ms: number; at: number }[] } | null;
+  cut: { model: string; short: string; provider: string | null; calls: number; cost: Num }[];
+  cutTotal: { calls: number; cost: Num };
   cutLeftOut: string[];
-  thinking: { model: string; tokens: Num }[];
+  thinking: { model: string; short: string; provider: string | null; tokens: Num }[];
+  thinkingTotal: Num;
   thinkingLeftOut: string[];
 };
 

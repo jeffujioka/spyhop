@@ -312,12 +312,13 @@ for range in day year; do
   run "$work/range.json" plugin dev request . spyhop.range --data "{\"request\":3,\"tab\":\"spend\",\"range\":\"$range\"}" --json
   [ -n "$dry" ] || expect "Buffer.byteLength(JSON.stringify(a.result.result)) < $MAX_ANSWER_BYTES && (typeof a.result.result.spend.cost === 'number' || a.result.result.spend.cost === 'n/a')" \
     "the Spend answer over a $range is not under $MAX_ANSWER_BYTES bytes with a cost that is a number or n/a" "$work/range.json"
-  [ -n "$dry" ] || [ "$range" != year ] || expect "a.result.result.spend.chart?.length === $YEAR_POINTS" \
+  [ -n "$dry" ] || [ "$range" != year ] || expect "a.result.result.spend.chart?.points?.length === $YEAR_POINTS" \
     "the Spend chart over a year does not hold $YEAR_POINTS points" "$work/range.json"
 done
 # The Cache and Health tabs over a week and a year: each answer is under Orca's limit with its
-# tab's view an object and, over a year, the Cache chart of YEAR_POINTS points (the Health tab has
-# no chart). A host in `notRead` that the fleet reaches, one with a card in the fleet answer,
+# tab's view an object and, over a year, its charts of YEAR_POINTS points: the Spend and Health
+# charts and the Cache stack are stacked charts (`{ series, points }`, SpendChart), the Cache chart
+# of its hit rate a list of points (RangePoint). A host in `notRead` that the fleet reaches, one with a card in the fleet answer,
 # fails; any other is printed and passes.
 for tab in cache health; do
   for range in week year; do
@@ -327,6 +328,10 @@ for tab in cache health; do
     [ -n "$dry" ] || not_read "$tab" "$range"
     [ -n "$dry" ] || [ "$tab" != cache ] || [ "$range" != year ] || expect "a.result.result.cache.chart?.length === $YEAR_POINTS" \
       "the Cache chart over a year does not hold $YEAR_POINTS points" "$work/range.json"
+    [ -n "$dry" ] || [ "$tab" != cache ] || [ "$range" != year ] || expect "a.result.result.cache.stack?.points?.length === $YEAR_POINTS" \
+      "the Cache stack over a year does not hold $YEAR_POINTS points" "$work/range.json"
+    [ -n "$dry" ] || [ "$tab" != health ] || [ "$range" != year ] || expect "a.result.result.health.chart?.points?.length === $YEAR_POINTS" \
+      "the Health chart over a year does not hold $YEAR_POINTS points" "$work/range.json"
   done
 done
 printf '+ test -s %s\n' "$STORE"

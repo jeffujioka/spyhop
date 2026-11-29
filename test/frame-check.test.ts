@@ -52,6 +52,8 @@ const FLEET_AGAIN = 'plugin dev request . spyhop.fleet --data {"request":3} --js
 const fleetOf = (host: string) => ({ 'plugin dev request . spyhop.fleet --data {"request":1} --json': answer({ result: fleetListing(['c1'], host) }) });
 const TRACE_C1 = SESSION('{"request":4,"card":"c1","trace":true}');
 const months = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `2026-${i}`, v: 0 }));
+// A stacked chart (SpendChart, src/protocol.ts) of `n` points.
+const stacked = (n: number) => ({ series: [], points: Array.from({ length: n }, (_, i) => ({ key: `2026-${i}`, total: 0, values: [] })) });
 const lane = (lane: string, spans: number) => ({ lane, totalMs: 0, spans: Array.from({ length: spans }, (_, i) => [i, i + 1]) });
 const traceAnswer = (spans: number) => answer({ result: { request: 4, session: { trace: { startMs: 0, endMs: 1, lanes: [lane('thinking', spans), lane('tools', 1)], agents: [] } } } });
 function wholeRun(png: string, lines: string[], over: Record<string, string | string[]> = {}) {
@@ -61,11 +63,11 @@ function wholeRun(png: string, lines: string[], over: Record<string, string | st
     [SESSION_C1]: answer({ result: { request: 2, session: { card: { reading: null } } } }),
     [TRACE_C1]: traceAnswer(240),
     [RANGE('spend', 'day')]: answer({ result: { spend: { cost: 0 } } }),
-    [RANGE('spend', 'year')]: answer({ result: { spend: { cost: 0, chart: months(12) } } }),
-    [RANGE('cache', 'week')]: answer({ result: { cache: { chart: months(7) }, notRead: [] } }),
-    [RANGE('cache', 'year')]: answer({ result: { cache: { chart: months(12) }, notRead: [] } }),
-    [RANGE('health', 'week')]: answer({ result: { health: {}, notRead: [] } }),
-    [RANGE('health', 'year')]: answer({ result: { health: {}, notRead: [] } }),
+    [RANGE('spend', 'year')]: answer({ result: { spend: { cost: 0, chart: stacked(12) } } }),
+    [RANGE('cache', 'week')]: answer({ result: { cache: { chart: months(7), stack: stacked(7) }, notRead: [] } }),
+    [RANGE('cache', 'year')]: answer({ result: { cache: { chart: months(12), stack: stacked(12) }, notRead: [] } }),
+    [RANGE('health', 'week')]: answer({ result: { health: { chart: stacked(7) }, notRead: [] } }),
+    [RANGE('health', 'year')]: answer({ result: { health: { chart: stacked(12) }, notRead: [] } }),
     'plugin shot local.spyhop --panel spyhop --width 300 --json': answer({ path: png, errors: [], settled: true }),
     'plugin logs local.spyhop --json': answer({ pluginKey: 'local.spyhop', lines: lines.map((line) => ({ ts: 1, level: 'info', line })) }),
     'plugin dev unload . --json': answer({}),
@@ -209,7 +211,11 @@ const big = 'x'.repeat(1048576);
 for (const [name, over, message] of [
   ['an answer over 1 MiB', { [RANGE('health', 'week')]: answer({ result: { health: {}, notRead: [], big } }) }, 'the health answer over a week is not under 1048576 bytes'],
   ['a host the fleet reaches not read', { ...fleetOf('devbox'), [RANGE('cache', 'week')]: answer({ result: { cache: {}, notRead: ['devbox'] } }) }, 'the cache answer over a week leaves devbox, a host the fleet reaches, not read'],
-  ['a Year chart of 11 points', { [RANGE('cache', 'year')]: answer({ result: { cache: { chart: months(11) }, notRead: [] } }) }, 'the Cache chart over a year does not hold 12 points'],
+  ['a Spend Year chart of 11 points', { [RANGE('spend', 'year')]: answer({ result: { spend: { cost: 0, chart: stacked(11) } } }) }, 'the Spend chart over a year does not hold 12 points'],
+  ['a Spend Year chart in the old shape', { [RANGE('spend', 'year')]: answer({ result: { spend: { cost: 0, chart: months(12) } } }) }, 'the Spend chart over a year does not hold 12 points'],
+  ['a Health Year chart of 11 points', { [RANGE('health', 'year')]: answer({ result: { health: { chart: stacked(11) }, notRead: [] } }) }, 'the Health chart over a year does not hold 12 points'],
+  ['a Cache Year chart of 11 points', { [RANGE('cache', 'year')]: answer({ result: { cache: { chart: months(11), stack: stacked(12) }, notRead: [] } }) }, 'the Cache chart over a year does not hold 12 points'],
+  ['a Cache Year stack of 11 points', { [RANGE('cache', 'year')]: answer({ result: { cache: { chart: months(12), stack: stacked(11) }, notRead: [] } }) }, 'the Cache stack over a year does not hold 12 points'],
   ['a Trace lane of 241 spans', { [TRACE_C1]: traceAnswer(241) }, 'the Trace answer of "c1" is not under 1048576 bytes with lanes of at most 240 spans'],
   ['a Trace without lanes of a card the fleet lists', { [TRACE_C1]: answer({ result: { request: 4, session: {} } }), [FLEET_AGAIN]: answer({ result: fleetListing(['c1']) }) }, 'the Trace answer of "c1" has no trace while the fleet still lists it'],
   ['a linked card with a null Trace', { [TRACE_C1]: answer({ result: { request: 4, session: { linked: true, trace: null } } }), [FLEET_AGAIN]: answer({ result: fleetListing(['c1']) }) }, 'the Trace answer of "c1" has no trace while the fleet still lists it'],

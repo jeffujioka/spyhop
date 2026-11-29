@@ -39,7 +39,8 @@ async function spendOf(range: 'week' | 'month', prepare: (home: string) => void,
 const costliestOf = (html: string) =>
   parts(parts(html, 'data-list', 'costliest')[0] ?? '', 'data-part', 'costly').map((row) => ({
     title: text(parts(row, 'class', 'title grow')[0]),
-    repo: figure(row, 'repo'),
+    // the repo's full name is the chip's title, its short name its text
+    repo: attr(parts(row, 'data-figure', 'repo')[0], 'title'),
     harness: figure(row, 'harness'),
     host: figure(row, 'host'),
     cost: figure(row, 'sessionCost'),

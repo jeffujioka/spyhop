@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { rangeOf, storeOf } from '../helpers/history.ts';
 import { type ClaudeCall, type CostState, claudeSession, claudeSubAgent } from '../helpers/live.ts';
-import { attr, figure, listOf, parts } from '../helpers/markup.ts';
+import { attr, figure, barsOf, exactFigure, parts } from '../helpers/markup.ts';
 
 // The clock of these tests: 2026-11-28 15:00 UTC.
 const CLOCK = Date.parse('2026-11-28T15:00:00.000Z');
@@ -90,7 +90,7 @@ test("a 1M-context model's calls and cost are one model", async () => {
 
   const { html, models, tokens } = await weekOf((home, folder) => claudeSession(home, folder, { calls: [call(on('2026-11-28'))], model: OPUS, costStates }));
 
-  assert.deepEqual(listOf(html, 'model'), [`${OPUS} $2.00`]);
+  assert.deepEqual(barsOf(html, 'model'), [`${OPUS} $2.00`]);
   assert.deepEqual(models, { [OPUS]: 2 });
   assert.deepEqual(tokens, { [OPUS]: 1000 });
 });
@@ -104,7 +104,7 @@ test('a dated model id and its cost-state key are one model', async () => {
     claudeSession(home, folder, { calls: [call(on('2026-11-28'))], model: 'claude-haiku-4-5-20251001', costStates }),
   );
 
-  assert.deepEqual(listOf(html, 'model'), ['claude-haiku-4-5 $0.50']);
+  assert.deepEqual(barsOf(html, 'model'), ['claude-haiku-4-5 $0.50']);
   assert.deepEqual(tokens, { 'claude-haiku-4-5': 1000 });
 });
 
@@ -146,7 +146,7 @@ test('a Claude Code sub-agent counts its tokens, not a cost', async () => {
     claudeSubAgent(home, folder, 'a1', { calls: [{ at: on('2026-11-28', '12:30'), output: 74_880 }], model: 'claude-haiku-4-5' });
   });
 
-  assert.equal(figure(html, 'tokens'), '75,880');
+  assert.equal(exactFigure(html, 'tokens'), '75,880');
   assert.equal(figure(html, 'cost'), '$1.00');
 });
 
@@ -158,6 +158,6 @@ test('a Claude Code response written as several blocks counts once', async () =>
     appendFileSync(file, readFileSync(file, 'utf8'));
   });
 
-  assert.equal(figure(html, 'tokens'), '1,500');
+  assert.equal(exactFigure(html, 'tokens'), '1,500');
   assert.equal(figure(html, 'calls'), '2');
 });

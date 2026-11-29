@@ -157,7 +157,7 @@ test('a range the store cannot read is n/a', async () => {
 });
 
 test('One range for the range tabs', async () => {
-  const opened = await openLive([], { prepare: (home) => apiSession(home, [spent(1)]) });
+  const opened = await openLive([], { prepare: (home) => apiSession(home, [{ ...spent(1), read: 900, write: 100 }]) });
   await caughtUp(process.env.HOME!);
   await opened.openTab('spend', 'day');
   opened.live.press('range:month');

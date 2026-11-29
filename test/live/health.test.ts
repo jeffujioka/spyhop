@@ -11,11 +11,11 @@ import { test } from 'node:test';
 import { workspace, opencodeSession, type OpencodeCall } from '../helpers/agent-cards.ts';
 import { tempHome } from '../helpers/files.ts';
 import { healthTab } from '../../src/live/health.ts';
-import type { RangeAnswer } from '../../src/protocol.ts';
+import type { HealthView, RangeAnswer } from '../../src/protocol.ts';
 import { STORE_FILE } from '../../src/history/store.ts';
 import { caughtUp, rangeOf } from '../helpers/history.ts';
 import { claudeSession, ompSession, mountOn, type OmpCall, openLive, openOnFleet } from '../helpers/live.ts';
-import { attr, figure, listOf, parts, text } from '../helpers/markup.ts';
+import { attr, barsOf, figure, parts, text } from '../helpers/markup.ts';
 import { hostListOf, environmentListOf, LOCAL_HOST, STARFISH_LISTS } from '../helpers/orca-answers.ts';
 import type { HostWorkspace } from '../helpers/orca-host.ts';
 
@@ -54,6 +54,13 @@ const seconds = (html: string, name: string) => {
   return parseFloat(words!);
 };
 
+// The rows of the reply times: each model's name and its typical and slow time as drawn.
+const replyRows = (html: string) =>
+  parts(parts(html, 'data-list', 'replies')[0] ?? '', 'data-name').map((row) => {
+    const name = attr(row, 'data-name')!;
+    return `${name} ${figure(row, `typical-${name}`)} ${figure(row, `slow-${name}`)}`;
+  });
+
 test('Network errors on one Orca host', async () => {
   const remoteHome = tempHome();
   const infra: HostWorkspace = { project: 'infra', name: 'main', agents: ['working'], hostId: 'ssh:starfish-bs', sessionId: 's1', title: 'π - Deploy it' };
@@ -77,9 +84,9 @@ test('Network errors on one Orca host', async () => {
   await opened.openTab('health', 'week');
 
   const html = opened.html();
-  assert.deepEqual(listOf(html, 'failed-type'), ['network 3', 'auth 1']);
-  assert.deepEqual(listOf(html, 'failed-host'), ['starfish-bs 3', 'local 1']);
-  assert.deepEqual(listOf(html, 'failed-provider'), ['github-copilot 3', 'n/a 1']);
+  assert.deepEqual(barsOf(html, 'failed-type'), ['network 3', 'auth 1']);
+  assert.deepEqual(barsOf(html, 'failed-host'), ['starfish-bs 3', 'local 1']);
+  assert.deepEqual(barsOf(html, 'failed-provider'), ['github-copilot 3', 'n/a 1']);
   assert.equal(figure(html, 'failed'), '4');
 });
 
@@ -92,7 +99,7 @@ test('opencode error types', async () => {
     ]),
   );
 
-  assert.deepEqual(listOf(html, 'failed-type'), ['network 1', 'auth 1', 'not found 1']);
+  assert.deepEqual(barsOf(html, 'failed-type'), ['network 1', 'auth 1', 'not found 1']);
 });
 
 test('Interrupted model calls', async () => {
@@ -102,7 +109,7 @@ test('Interrupted model calls', async () => {
   });
 
   assert.equal(figure(html, 'failed'), '0');
-  assert.deepEqual(listOf(html, 'failed-type'), []);
+  assert.deepEqual(barsOf(html, 'failed-type'), []);
 });
 
 test('Retries of omp and opencode', async () => {
@@ -159,7 +166,7 @@ test('opencode calls cut at the maximum length', async () => {
   });
 
   assert.equal(figure(html, 'cut-anthropic/claude-fable-5'), '2 · $2.00');
-  assert.deepEqual(listOf(html, 'cut'), ['anthropic/claude-fable-5 2 · $2.00']);
+  assert.deepEqual(barsOf(html, 'cut'), ['anthropic/claude-fable-5 2 · $2.00']);
 });
 
 test('Claude Code calls cut at the maximum length have no cost', async () => {
@@ -176,7 +183,7 @@ test('Thinking tokens by model', async () => {
     omp([call('10:00', COPILOT)])(home);
   });
 
-  assert.deepEqual(listOf(html, 'thinking'), ['openai/gpt-5.4 1,000', 'claude-opus-5-5 183', `${COPILOT_MODEL} n/a`]);
+  assert.deepEqual(barsOf(html, 'thinking'), ['openai/gpt-5.4 1,000', 'claude-opus-5-5 183', `${COPILOT_MODEL} n/a`]);
   assert.equal(figure(html, 'thinking-claude-opus-5-5'), '183');
   const [note] = parts(html, 'data-part', 'left-out-thinking');
   assert.match(text(note), /omp/);
@@ -197,7 +204,7 @@ test('an empty range draws zero figures and no rows', async () => {
 
   assert.equal(figure(html, 'failed'), '0');
   assert.equal(figure(html, 'retries'), '0');
-  for (const list of ['failed-type', 'failed-host', 'failed-provider', 'replies', 'cut', 'thinking']) assert.deepEqual(listOf(html, list), [], list);
+  for (const list of ['failed-type', 'failed-host', 'failed-provider', 'replies', 'cut', 'thinking']) assert.deepEqual(barsOf(html, list), [], list);
   assert.equal(parts(html, 'data-chart').length, 0);
 });
 
@@ -248,8 +255,8 @@ test('Names are data: none draws markup', async () => {
 
   const html = opened.html();
   for (const injected of ['<u>', '<i>v', '<b>d']) assert.ok(!html.includes(injected), injected);
-  assert.deepEqual(listOf(html, 'failed-host'), [`${evil} 1`]);
-  assert.deepEqual(listOf(html, 'failed-provider'), ['pr"<i>v 1']);
+  assert.deepEqual(barsOf(html, 'failed-host'), [`${evil} 1`]);
+  assert.deepEqual(barsOf(html, 'failed-provider'), ['pr"<i>v 1']);
   for (const name of [`failed-host-${evil}`, 'failed-provider-pr"<i>v', 'typical-pr"<i>v/mo"<b>d', 'slow-pr"<i>v/mo"<b>d', 'cut-pr"<i>v/mo"<b>d', 'thinking-pr"<i>v/mo"<b>d']) {
     assert.equal(parts(html, 'data-figure', name).length, 1, name);
   }
@@ -270,21 +277,20 @@ test('Rows keep their order', async () => {
   });
 
   // most first, equal counts by name
-  assert.deepEqual(listOf(html, 'failed-provider'), ['c 2', 'a 1', 'b 1']);
-  assert.deepEqual(listOf(html, 'failed-host'), ['local 4']);
-  assert.deepEqual(listOf(html, 'cut').map((row) => row.split(' ')[0]), ['m1/m', 'a/m', 'z/m']);
+  assert.deepEqual(barsOf(html, 'failed-provider'), ['c 2', 'a 1', 'b 1']);
+  assert.deepEqual(barsOf(html, 'failed-host'), ['local 4']);
+  assert.deepEqual(barsOf(html, 'cut').map((row) => row.split(' ')[0]), ['m1/m', 'a/m', 'z/m']);
   // by model name
-  assert.deepEqual(listOf(html, 'replies').map((row) => row.split(' ')[0]), ['a/m', 'm1/m', 'z/m']);
+  assert.deepEqual(replyRows(html).map((row) => row.split(' ')[0]), ['a/m', 'm1/m', 'z/m']);
 });
 
-test('Reply times name which is typical and which is slow', async () => {
+test('Reply times draw the typical and the slow time of a model, named once in a legend', async () => {
   const html = await healthOf(omp([call('10:00', { ...COPILOT, duration: 1000 })]));
 
-  assert.deepEqual(listOf(html, 'replies').map((row) => row.replace(/\d+\.\d+s/g, 'T')), [`${COPILOT_MODEL} typical T · slow T`]);
-  // rows of a model name and its figures stack, the figures one unit; the rows of short names do not
-  for (const list of ['replies', 'cut', 'thinking']) assert.match(html, new RegExp(`<div data-list="${list}" data-stack>`), list);
-  for (const list of ['failed-type', 'failed-host', 'failed-provider']) assert.doesNotMatch(html, new RegExp(`data-list="${list}" data-stack`), list);
-  assert.match(parts(html, 'data-list', 'replies')[0], /<span class="grow">[^<]*<\/span><span><span class="muted">typical<\/span> .*<\/span><\/div>/);
+  assert.deepEqual(replyRows(html).map((row) => row.replace(/\d+\.\d+s/g, 'T')), [`${COPILOT_MODEL} T T`]);
+  const [ranges] = parts(html, 'data-name', 'Reply times');
+  assert.deepEqual(parts(ranges, 'class', 'row key muted').map(text), ['typical slow']);
+  assert.equal(parts(html, 'role', 'img').filter((row) => /^typical /.test(attr(row, 'aria-label') ?? '')).length, 1);
 });
 
 test('a store that cannot be opened draws n/a figures and no rows', async () => {
@@ -295,5 +301,117 @@ test('a store that cannot be opened draws n/a figures and no rows', async () => 
   const html = healthTab(answer);
   assert.equal(figure(html, 'failed'), 'n/a');
   assert.equal(figure(html, 'retries'), 'n/a');
-  assert.deepEqual(listOf(html, 'failed-type'), []);
+  assert.deepEqual(barsOf(html, 'failed-type'), []);
+});
+
+// A Health view as the worker would answer it for a range with 4 failed calls in 1,000 model calls,
+// 2 of them over the network and 2 of the server, which `more` changes.
+const VIEW: HealthView = {
+  failed: 4,
+  calls: 1000,
+  rate: 0.004,
+  previousFailed: 2,
+  change: 1,
+  chart: {
+    series: [
+      { name: 'network', short: 'network', provider: null },
+      { name: 'server', short: 'server', provider: null },
+    ],
+    points: [
+      { key: '2026-11-26', total: 3, values: [2, 1] },
+      { key: '2026-11-27', total: 1, values: [0, 1] },
+    ],
+  },
+  byType: [
+    { name: 'network', count: 2 },
+    { name: 'server', count: 2 },
+  ],
+  byHost: [{ name: 'local', count: 4 }],
+  byProvider: [{ name: 'n/a', count: 4 }],
+  retries: 1,
+  retriesLeftOut: [],
+  replies: [],
+  axis: null,
+  cut: [],
+  cutTotal: { calls: 0, cost: 0 },
+  cutLeftOut: [],
+  thinking: [],
+  thinkingTotal: 'n/a',
+  thinkingLeftOut: [],
+};
+
+const drawn = (more: Partial<HealthView> = {}, range: RangeAnswer['range'] = 'week') =>
+  healthTab({ request: 1, tab: 'health', range, spend: null, cache: null, health: { ...VIEW, ...more }, notRead: [], progress: null });
+
+test('The failed calls tile reads the rate over the model calls and the change against the previous period', () => {
+  const html = drawn();
+
+  assert.equal(figure(html, 'failed'), '4');
+  assert.equal(text(parts(html, 'data-part', 'failure-rate')[0]), '0.4% of 1,000 calls');
+  const [chip] = parts(parts(html, 'data-name', 'Failed model calls')[0], 'data-part', 'delta');
+  assert.match(attr(chip, 'class')!, /tone-hot/);
+  assert.equal(text(chip), '▲ 100%');
+  assert.equal(attr(chip, 'title'), 'Against 2 the 7 days before');
+  assert.equal(text(parts(drawn({ rate: 'n/a', calls: 'n/a' }), 'data-part', 'failure-rate')[0]), 'n/a');
+});
+
+test('The chart over time stacks the failures in the colours of the by-type bars', () => {
+  const html = drawn();
+
+  const [chart] = parts(html, 'data-name', 'Failures over time');
+  const layer = (name: string) => attr(parts(chart, 'data-layer', name)[0], 'class');
+  const bar = (name: string) => attr(parts(parts(html, 'data-list', 'failed-type')[0], 'data-name', name)[0], 'class')!.match(/k-\w+/)![0];
+  assert.equal(layer('network'), bar('network'));
+  assert.equal(layer('server'), bar('server'));
+  assert.notEqual(bar('network'), bar('server'));
+  // Day has no chart
+  assert.equal(parts(drawn({ chart: null }, 'day'), 'data-name', 'Failures over time').length, 0);
+});
+
+test('A range with no failed call says so and draws the tiles at 0', () => {
+  const html = drawn({ failed: 0, rate: 0, change: 'n/a', previousFailed: 'n/a', byType: [], byHost: [], byProvider: [], retries: 0 });
+
+  assert.equal(text(parts(html, 'data-part', 'empty')[0]), 'No failed model calls in this range');
+  assert.equal(figure(html, 'failed'), '0');
+  assert.equal(parts(html, 'data-name', 'Failures over time').length, 0);
+  assert.equal(parts(html, 'data-part', 'delta').length, 0);
+});
+
+test('Reply times: the slowest 12 are named and the rest open under show all', () => {
+  const replies = Array.from({ length: 14 }, (_, i) => ({ model: `p/m${i}`, short: `m${i}`, provider: 'p', typical: 1000, slow: 20_000 - i * 1000, from: 0.2, to: 0.8 }));
+  const html = drawn({ replies, axis: { ticks: [{ ms: 1000, at: 0 }, { ms: 100_000, at: 1 }] } });
+
+  const [list] = parts(html, 'data-list', 'replies');
+  const [more] = parts(list, 'class', 'more-rows');
+  assert.match(text(more), /^show all 14/);
+  assert.equal(parts(more, 'data-name').length, 2);
+  assert.equal(parts(list, 'data-name').length, 14);
+  assert.equal(parts(list, 'class', 'rdot').length, 14);
+  assert.doesNotMatch(html, /<script/);
+  // the axis names its round times once
+  assert.deepEqual(parts(html, 'class', 'raxis muted').map((axis) => parts(axis, 'class', 'num').map(text)), [['1s', '100s']]);
+});
+
+test('Thinking tokens that cannot be read draw a muted n/a row with no bar', () => {
+  const html = drawn({
+    thinking: [
+      { model: 'a/x', short: 'x', provider: 'a', tokens: 1000 },
+      { model: 'b/y', short: 'y', provider: 'b', tokens: 'n/a' },
+    ],
+    thinkingLeftOut: ['omp'],
+  });
+
+  const [row] = parts(parts(html, 'data-list', 'thinking')[0], 'data-name', 'b/y');
+  assert.match(attr(row, 'class')!, /muted/);
+  assert.equal(parts(row, 'class', 'meter').length, 0);
+  assert.deepEqual(barsOf(html, 'thinking'), ['a/x 1,000', 'b/y n/a']);
+});
+
+test('Long lists of models name the first 12 and open the rest under show all', () => {
+  const thinking = Array.from({ length: 15 }, (_, i) => ({ model: `p/m${i}`, short: `m${i}`, provider: 'p', tokens: 1000 - i }));
+  const html = drawn({ thinking });
+
+  const [list] = parts(html, 'data-list', 'thinking');
+  assert.equal(parts(list, 'data-name').length, 15);
+  assert.equal(parts(parts(list, 'class', 'more-rows')[0], 'data-name').length, 3);
 });

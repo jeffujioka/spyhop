@@ -128,6 +128,9 @@ describe('insights: day buckets of model calls', () => {
 });
 
 describe('insights: compactions', () => {
+  // a day of a line is the local day of its call: 10:00 UTC is on 2026-11-28 in UTC
+  beforeEach(() => setEnv('TZ', 'UTC'));
+
   test('a compaction with no readable time makes no line, but is the cause of the next cold start', () => {
     const ins = newInsights();
     noteCall(ins, { end: Date.parse('2026-11-28T10:00:00Z'), model: 'p/m', tokens: 1, uncached: 0, read: 1, write: 0, output: 0, cost: null });
