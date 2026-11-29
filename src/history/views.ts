@@ -4,7 +4,7 @@ import { HARNESS_NAMES } from '../agent-cards.ts';
 import { rangeDays } from '../core/days.js';
 import { AWAY_BANDS, cap, MISS_CAUSES } from '../core/insights.js';
 import { FAILURE_TYPES, replyQuantile } from '../core/reply-times.js';
-import type { CacheView, CostlySession, HealthView, Num, Range, SpendChart, SpendRow, SpendView } from '../protocol.ts';
+import type { CacheView, CostlySession, HealthView, Num, Range, RangePoint, SpendChart, SpendRow, SpendView } from '../protocol.ts';
 import type { DailyLine, Store } from './store.ts';
 
 // How many of the costliest sessions the Spend tab lists.
@@ -345,6 +345,22 @@ function failureStack(lines: DailyLine[], points: string[], bucketOf: (line: Dai
   };
 }
 
+// The failure rate per bucket of `points`: see HealthView's rates. n/a for a bucket with no call.
+function failureRates(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string): RangePoint[] {
+  const buckets = new Map(points.map((key) => [key, { failed: 0, calls: 0 }]));
+  for (const line of lines) {
+    const bucket = buckets.get(bucketOf(line));
+    if (!bucket) continue;
+    const failed = FAILURE_TYPES.reduce((sum: number, type: string) => sum + line.figures[`fail${cap(type)}`], 0);
+    bucket.failed += failed;
+    bucket.calls += line.figures.calls + failed;
+  }
+  return points.map((key) => {
+    const { failed, calls } = buckets.get(key)!;
+    return { key, v: calls === 0 ? 'n/a' : failed / calls };
+  });
+}
+
 // The Health tab of `range` as of the epoch ms `now`: see HealthView. `places` names the Orca
 // host of a failed call, as the Spend tab does; the store's key of it without.
 export function healthView(store: Store, range: Range, now: number, places: Places | null): HealthView {
@@ -373,6 +389,7 @@ export function healthView(store: Store, range: Range, now: number, places: Plac
     previousFailed: before.length > 0 ? previousFailed : 'n/a',
     change: before.length > 0 ? changeOf(failed, previousFailed) : 'n/a',
     chart: by === null ? null : failureStack(lines, points, (line) => (by === 'month' ? line.day.slice(0, 7) : line.day)),
+    rates: by === null ? null : failureRates(lines, points, (line) => (by === 'month' ? line.day.slice(0, 7) : line.day)),
     byType: ranked(FAILURE_TYPES.map((type: string, i: number) => [TYPE_NAMES[type] ?? type, sumOf(lines, failures[i])] as [string, number])),
     byHost: failedBy(lines, (line) => (places ? places.hostName(line.host) : line.host), failures),
     byProvider: failedBy(lines, (line) => providerOf(line.model), failures),

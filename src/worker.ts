@@ -97,6 +97,7 @@ const HEALTH_NA: HealthView = {
   previousFailed: 'n/a',
   change: 'n/a',
   chart: null,
+  rates: null,
   byType: [],
   byHost: [],
   byProvider: [],

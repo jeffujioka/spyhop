@@ -206,7 +206,7 @@ its last call.
 
 ### Chart hover
 
-While the pointer is over the burn rate chart or the session chart, a line crosses the chart at
+While the pointer is over a chart (the burn rate chart, the session chart or a chart over time of a range tab), a line crosses the chart at
 the point nearest the pointer, with a dot on each value there, and the point's values are given in
 a readout fixed under the chart, with the times; the chart's key and headline stay as they are, and
 the line and the values go when the pointer leaves the chart. The readout keeps its height, the
@@ -245,9 +245,12 @@ one line that says what it means; an estimate is labelled `estimate`. A figure t
 read reads `n/a`, never 0: a sum over sessions whose figure is not known is `n/a` too. Where a
 harness does not log what a figure counts, the tab says so in a note that names the harnesses
 it leaves out (`This leaves out Claude Code, which logs no retries.`). Each time chart
-(Week, Month, Year) has the axis values, time marks, crosshair, box and keys of Live's charts,
-with a day or, for Year, a month as its points, and its box gives the point's day or month and
-the value of each series there. Every range tab starts with the same two lines when they apply:
+(Week, Month, Year) has the axis values, time marks, crosshair, readout and keys of Live's charts,
+with a day or, for Year, a month as its points; its readout, fixed under the chart as the session
+chart's is, gives the point's day or month and, per band, the value of each series there, a name
+whole. Where a chart has two bands (Cache, Health), they share one axis of days or months, each
+has a scale of its own and its title at its top left, and one line crosses both. Every range tab
+starts with the same two lines when they apply:
 
 - **Reading history: `<host>, <harness>, <n>%`**, a thin progress bar with that line, while a
   catch-up reads an Orca host's harness that was never read through, such as on the first
@@ -277,8 +280,8 @@ Tiles first:
 Then:
 
 - **Cost over time**, for Week, Month and Year: what each day cost, or each month for Year, as
-  stacked columns of the five costliest models of the range and `others`; its box gives each
-  one's cost at the point. Day has no chart. An empty range draws the tiles and says `Nothing
+  stacked columns of the five costliest models of the range and `others`; its readout gives the
+  day's total and each model's cost. Day has no chart. An empty range draws the tiles and says `Nothing
   in this range yet`.
 - **By repo, By model, By harness**: the range's cost by each as ranked bars, costliest first,
   the six costliest named and the rest summed as `others`, each with its share of the list. A
@@ -302,16 +305,17 @@ The Cache tab shows how well the prompt cache served the range, in the look of t
   before), green when up, and a bar of the three parts, the tokens read from the cache, written to
   it and sent not cached. Three tiles follow: the **cold starts**, the tokens they **wrote again**
   and their **cost** (`n/a` when a cold start's cost is), each with its change, orange when up.
-- **Cache hit rate over time** for Week, Month and Year: an area chart of the rate of each day, or
-  each month for Year, on a scale of 0 to 100%, a gap where a day has no call, with the
-  crosshair and box of the Live charts.
+- **Cache over time** for Week, Month and Year: one chart of two bands on one axis of days, or of
+  months for Year. Its top band is the cache hit rate of each day, a gap where a day has no call,
+  on a scale that starts at 80% or 90% when the rate never falls under it, so that a rate near
+  100% is not a flat line (otherwise from 0%); its lower band stacks the cold starts of each day
+  by the same causes as **Cold starts by cause**.
 - **Cold starts by cause**: the model calls that wrote the prompt to the cache again instead of
   reading it, as ranked bars in a colour each: the cache expired while the developer was away, the
   model was switched, the thinking level changed, a compaction came before it, or no cause spyhop
   can tell (`Other`). Each row gives the count, the tokens written again, their cost and its share
   of the cold starts; a note names the harnesses that log no cost for these cache writes and so
-  are left out of the cost. **Cold starts over time**, for Week, Month and Year, stacks the cold
-  starts of each day or month by the same causes.
+  are left out of the cost.
 - **Time away**: the returns to a session after under 5 minutes, 5 to 60 minutes and over 60
   minutes, as a bar each as long as its returns, its cold part in orange, with the share that
   found the cache cold.
@@ -341,8 +345,10 @@ Tiles first:
 
 Then, in a range with a failed call (otherwise a line says `No failed model calls in this range`):
 
-- **Failures over time** (Week, Month and Year; Day has none): the failed calls of each day or
-  month as stacked columns by type, with the crosshair and box of Live's charts. A type keeps
+- **Failures over time** (Week, Month and Year; Day has none): one chart of two bands on one axis
+  of days or months: the failed calls of each as stacked columns by type, and under them the share
+  of the model calls that failed, a line on a scale of its own that fits the rate (a tenth of a
+  percent is not drawn from 0 to 100%), a gap where a day has no call. A type keeps
   its colour in the chart and in the list by type, and the columns total the failed figure.
 - **Failed by type**, **Failed by Orca host** and **Failed by provider**, most calls first, as
   bars with the count and its share (a host or provider list names six rows and sums the rest

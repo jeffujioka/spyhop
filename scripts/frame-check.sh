@@ -318,7 +318,7 @@ done
 # The Cache and Health tabs over a week and a year: each answer is under Orca's limit with its
 # tab's view an object and, over a year, its charts of YEAR_POINTS points: the Spend and Health
 # charts and the Cache stack are stacked charts (`{ series, points }`, SpendChart), the Cache chart
-# of its hit rate a list of points (RangePoint). A host in `notRead` that the fleet reaches, one with a card in the fleet answer,
+# of its hit rate and the Health failure rates are lists of points (RangePoint). A host in `notRead` that the fleet reaches, one with a card in the fleet answer,
 # fails; any other is printed and passes.
 for tab in cache health; do
   for range in week year; do
@@ -332,6 +332,8 @@ for tab in cache health; do
       "the Cache stack over a year does not hold $YEAR_POINTS points" "$work/range.json"
     [ -n "$dry" ] || [ "$tab" != health ] || [ "$range" != year ] || expect "a.result.result.health.chart?.points?.length === $YEAR_POINTS" \
       "the Health chart over a year does not hold $YEAR_POINTS points" "$work/range.json"
+    [ -n "$dry" ] || [ "$tab" != health ] || [ "$range" != year ] || expect "a.result.result.health.rates?.length === $YEAR_POINTS" \
+      "the Health failure rates over a year do not hold $YEAR_POINTS points" "$work/range.json"
   done
 done
 printf '+ test -s %s\n' "$STORE"

@@ -273,7 +273,9 @@ export type CacheView = {
 // before) and the change against it as a share of it (0.5 is 50% up), n/a when the previous period
 // holds no line or no failed call, or the figure is n/a; `chart`: the failed calls by day or month
 // stacked by type, only the types that failed in the range, in the order of the types, each bucket's
-// total the sum of its values and all of them the failed figure, null for Day; `retries`: the model
+// total the sum of its values and all of them the failed figure, null for Day; `rates`: the failure
+// rate of each bucket of `chart`, same keys and order (failed over the calls made, the failed ones
+// too, n/a for a bucket with no call), null exactly when `chart` is; `retries`: the model
 // calls that failed and then succeeded on a retry, `retriesLeftOut`: the harnesses that log none;
 // per model, slowest first (equal by model name), the `typical` (median) and `slow` (95th
 // percentile) reply time in ms of the calls that ended without failure, with the model's `short`
@@ -292,6 +294,7 @@ export type HealthView = {
   previousFailed: Num;
   change: Num;
   chart: SpendChart | null;
+  rates: RangePoint[] | null;
   byType: { name: string; count: number }[];
   byHost: { name: string; count: number }[];
   byProvider: { name: string; count: number }[];

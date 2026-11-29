@@ -113,21 +113,12 @@ svg { display: block; }
 .key { gap: 4px 10px; margin-top: 4px; }
 .key i, [data-box] i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; background: var(--k, var(--lvl)); }
 .key i[class*="lvl-"] { background: var(--lvl); }
-/* A chart's crosshair and box, one per point, each hidden until the page shows the one at the
-   pointer (data-on): the line across the chart, a dot on each layer in the layer's colour, and
-   the box at the top of the chart, in the half (data-on="left|right") the line is not in. */
+/* A chart's crosshair, one per point, hidden until the page shows the one at the pointer
+   (data-on): the line across the chart and a dot on each layer in the layer's colour; the box
+   of its point is shown in the chart's readout. */
 [data-cross]:not([data-on]), [data-box]:not([data-on]) { display: none; }
 [data-cross] line { stroke: var(--orca-foreground); stroke-width: 1; opacity: .5; }
 [data-chart] [data-dot] { stroke: var(--k, var(--lvl, var(--spy-s1))); stroke-width: 7; }
-/* A box's lines wrap at their spaces, so that no label or value is cut off. */
-.plot > [data-box] {
-  position: absolute; top: 2px; z-index: 1; max-width: calc(50% - 4px); padding: 2px 5px;
-  font-size: 10px; line-height: 1.15; background: var(--orca-card);
-  color: var(--orca-card-foreground); border: 1px solid var(--orca-border); border-radius: var(--orca-radius);
-  pointer-events: none;
-}
-.plot > [data-box][data-on="left"] { left: 2px; }
-.plot > [data-box][data-on="right"] { right: 2px; }
 .marks { gap: 2px 10px; margin-top: 2px; }
 [data-part="cold-note"] { margin-top: 6px; }
 /* the session screen */
@@ -144,9 +135,9 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
 /* The session chart's card: its plot keeps a left gutter for the values of its scales, which the
    times under it keep too; a band's name stands at the top left of its plot, and the share of the
    window in a label of the Context band goes under its tokens. */
-.session-chart .plot { padding-left: 34px; }
-.session-chart .times { margin-left: 34px; }
-.session-chart .plot > [data-label] { left: 0; width: 32px; text-align: right; }
+.session-chart .plot, .bands .plot { padding-left: 34px; }
+.session-chart .times, .bands .times { margin-left: 34px; }
+.session-chart .plot > [data-label], .bands .plot > [data-label] { left: 0; width: 32px; text-align: right; }
 .session-chart .share { display: block; }
 .session-chart .sep { display: none; }
 .plot > [data-band-name] {
@@ -215,7 +206,6 @@ section[data-part="figure"] {
 .figures > section[data-part="figure"] { margin: 0; padding: 0; border: none; }
 [data-meaning] { margin: 2px 0 4px; font-size: 11px; }
 section[data-part="figure"] > .num { display: block; font-size: 17px; font-weight: 650; }
-[data-chart^="range-"] { height: 100px; }
 [data-chart^="range-"] path { stroke: var(--spy-s1); stroke-width: 1.5; }
 [data-chart^="range-"] path[data-key] { stroke-width: 4; }
 /* the Trace: each lane's spans on one time axis; each sub-agent's row set in by its depth */
@@ -268,7 +258,7 @@ section[data-part="figure"] > .num { display: block; font-size: 17px; font-weigh
 .costly .meter { margin-top: 6px; }
 .costly .meter > i { background: var(--spy-s1); }
 [data-stacked] [data-layer] rect { fill: var(--k); }
-[data-stacked] path[data-key] { stroke: none; }
+[data-stacked] path[data-column] { stroke: none; }
 /* the Health tab's reply times: each model's range on one shared log-scaled axis */
 .rline { display: flex; align-items: center; gap: 6px; }
 .rline > .figs { flex: none; width: 7.6em; text-align: right; font-size: 11.5px; }

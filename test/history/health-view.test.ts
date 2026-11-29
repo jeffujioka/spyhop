@@ -126,6 +126,25 @@ describe('failures over time', () => {
     const calm = healthView(await storeWith([{ day: '2026-11-27', figures: { calls: 3 } }]), 'week', NOW, null);
     assert.deepEqual(calm.chart!.series, []);
   });
+
+  test('the failure rate per bucket: failed over the calls made, 0 for calls without failure, n/a without a line; null for Day', async () => {
+    const s = await storeWith([
+      { day: '2026-11-24', figures: { calls: 6, failNetwork: 1, failServer: 1 } },
+      { day: '2026-11-24', model: 'q/n', figures: { calls: 2 } },
+      { day: '2026-11-26', figures: { failAuth: 5 } },
+      { day: '2026-11-27', figures: { calls: 4 } },
+    ]);
+
+    const { rates, chart } = healthView(s, 'week', NOW, null);
+
+    assert.deepEqual(rates!.map(({ key }) => key), chart!.points.map(({ key }) => key));
+    const rate = (key: string) => rates!.find((point) => point.key === key)!.v;
+    assert.equal(rate('2026-11-24'), 0.2);
+    assert.equal(rate('2026-11-26'), 1);
+    assert.equal(rate('2026-11-27'), 0);
+    assert.equal(rate('2026-11-25'), 'n/a');
+    assert.equal(healthView(s, 'day', NOW, null).rates, null);
+  });
 });
 
 describe('reply times', () => {

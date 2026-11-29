@@ -4,7 +4,7 @@
 // (test/page/helpers/), whose worker answers the fleet and the session a test sets
 // (test/page/helpers/answers.ts). A test rests the pointer over a point at the x its chart draws
 // it at, and reads what the chart then shows: the crosshairs, the dots and the boxes that are
-// visible, each box's lines as its text, and the half of the plot the box is in.
+// visible, each box's lines as its text.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright-core';

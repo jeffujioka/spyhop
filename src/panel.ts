@@ -28,18 +28,18 @@ const crossesOf = (svg: Element) => Array.from(svg.querySelectorAll('[data-cross
 const chartOf = (element: EventTarget | null) => (element instanceof HTMLElement && element.matches('.plot') ? element.querySelector<SVGSVGElement>('svg[data-chart]') : null);
 
 // Hides the crosshair and box shown, and puts the crosshair on `next`, on the point of its time
-// or the first after it, showing it unless `hidden`, with its box in the half of the chart its
-// point is not in; none when `next` is null or its chart has no point from that time on.
+// or the first after it, showing it unless `hidden`, with its box in the chart's readout; none
+// when `next` is null or its chart has no point from that time on.
 function showCrosshair(next: typeof crosshair) {
   document.querySelectorAll('[data-cross][data-on], [data-box][data-on]').forEach((shown) => shown.removeAttribute('data-on'));
   const svg = next ? document.querySelector<SVGSVGElement>(`svg[data-chart="${next.chart}"]`) : null;
   const cross = svg ? crossesOf(svg).find((found) => Number(found.getAttribute('data-t')) >= next!.t) : undefined;
   const t = cross?.getAttribute('data-t');
-  const box = t ? (svg!.parentElement?.querySelector(`[data-box][data-t="${t}"]`) ?? svg!.closest('.chart')?.querySelector(`[data-box][data-t="${t}"]`)) : null;
+  const box = t ? svg!.closest('.chart, [data-part="figure"]')?.querySelector(`[data-box][data-t="${t}"]`) : null;
   crosshair = cross && box ? { ...next!, t: Number(t) } : null;
   if (!cross || !box || next!.hidden) return;
   cross.setAttribute('data-on', '');
-  box.setAttribute('data-on', Number(cross.getAttribute('data-x')) < svg!.viewBox.baseVal.width / 2 ? 'right' : 'left');
+  box.setAttribute('data-on', '');
 }
 
 const live = createLive(orca, (html, { sameScreen }) => {

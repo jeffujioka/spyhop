@@ -40,14 +40,14 @@ test('Hit rate by day', async () => {
     { at: at('10:00', '2026-11-28'), read: 100_000, write: 100_000, uncached: 0, output: 5, cost: 0.1 },
   ]);
 
-  const [chart] = parts(html, 'data-chart', 'range-hitRate');
-  const points = parts(chart, 'data-key').map((point) => [attr(point, 'data-key'), attr(point, 'data-v')]);
+  const [chart] = parts(html, 'data-chart', 'range-cache');
+  const points = parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'hitRate').map((point) => [attr(point, 'data-key'), attr(point, 'data-v')]);
   assert.deepEqual(points.slice(-2), [
     ['2026-11-27', '0.9'],
     ['2026-11-28', '0.5'],
   ]);
   assert.deepEqual(points.slice(0, 5).map(([, v]) => v), Array(5).fill('n/a'));
-  const over = text(parts(html, 'data-name', 'Cache hit rate over time')[0]);
+  const over = text(parts(html, 'data-name', 'Cache over time')[0]);
   assert.match(over, /90%/);
   assert.match(over, /50%/);
   assert.equal(figure(html, 'hitRate'), '83%');
@@ -122,7 +122,7 @@ test('Year charts the hit rate by month', async () => {
     prepare: (home) => ompSession(home, join(home, 'api'), { title: 'api', calls: [{ at: at('10:00'), read: 900, write: 100, uncached: 0, output: 5, cost: 0.1 }] }),
   });
 
-  const points = parts(parts(html, 'data-chart', 'range-hitRate')[0], 'data-key').map((point) => [attr(point, 'data-key'), attr(point, 'data-v')]);
+  const points = parts(parts(html, 'data-chart', 'range-cache')[0], 'data-key').filter((point) => attr(point, 'data-band') === 'hitRate').map((point) => [attr(point, 'data-key'), attr(point, 'data-v')]);
   assert.equal(points.length, 12);
   assert.deepEqual(points.at(-1), ['2026-11', '0.9']);
   assert.deepEqual(points.at(0), ['2025-12', 'n/a']);
@@ -219,7 +219,7 @@ test('Titles of the Cache tab', async () => {
     assert.notEqual(text(parts(titled, 'data-title')[0] ?? ''), '', titled);
     assert.notEqual(text(parts(titled, 'data-meaning')[0] ?? ''), '', titled);
   }
-  assert.equal(parts(html, 'data-chart', 'range-hitRate').length, 1);
+  assert.equal(parts(html, 'data-chart', 'range-cache').length, 1);
   const hint = parts(html, 'data-part', 'hint')[0];
   assert.equal(parts(hint, 'data-estimate').length, 1);
 });
@@ -250,8 +250,8 @@ test('Cold starts over time stack by cause and total the cold starts', async () 
     cold('10:00', { cttl: '5m', at: at('10:00', '2026-11-26') }),
   ]);
 
-  const [chart] = parts(html, 'data-chart', 'range-cold');
-  const totals = parts(chart, 'data-key').map((point) => Number(attr(point, 'data-v')));
+  const [chart] = parts(html, 'data-chart', 'range-cache');
+  const totals = parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'cold').map((point) => Number(attr(point, 'data-v')));
   assert.equal(totals.length, 7);
   assert.equal(
     totals.reduce((sum, v) => sum + v, 0),

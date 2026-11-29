@@ -167,7 +167,7 @@ test('One range for the range tabs', async () => {
   const [month] = parts(opened.html(), 'data-press', 'range:month');
   assert.equal(attr(month, 'aria-pressed'), 'true');
   // the Cache tab's own chart spans the 30 days of Month
-  assert.equal(parts(parts(opened.html(), 'data-chart', 'range-hitRate')[0], 'data-key').length, 30);
+  assert.equal(parts(parts(opened.html(), 'data-chart', 'range-cache')[0], 'data-key').filter((point) => attr(point, 'data-band') === 'hitRate').length, 30);
 
   opened.live.press('tab:live');
   await until(() => attr(opened.html(), 'data-screen') === 'fleet');
