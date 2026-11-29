@@ -1,17 +1,19 @@
-// The values on the axes of the live panel's four charts (src/live/charts.ts): faint lines at
-// zero, one and two round steps of each chart's scale, those at one and two steps labelled inside
-// the chart at its left, and the times of day under each chart at round marks, or under every
-// n-th bar of the tokens chart. Drawn from the real worker's fleet and session answers over omp
-// session files under a temporary home (test/helpers/live.ts), and read through the markup's
-// conventions (test/helpers/markup.ts).
+// The values on the axes of the live panel's charts (src/live/charts.ts): faint lines at zero, one
+// and two round steps of the burn rate chart's scale and of each band of the session chart's, those
+// at one and two steps labelled inside the chart at its left, and the times of day under the burn
+// rate chart at round marks, or under every n-th bar of the session chart. Drawn from the real
+// worker's fleet and session answers over omp session files under a temporary home
+// (test/helpers/live.ts), and read through the markup's conventions (test/helpers/markup.ts,
+// test/helpers/session-chart.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { formatCostPerHour } from '../../src/core/format.js';
-import { contextChart, costChart, tokensChart } from '../../src/live/charts.ts';
+import { sessionChart } from '../../src/live/charts.ts';
 import { MINUTE } from '../core/helpers/entries.ts';
 import { NOW } from '../helpers/agent-cards.ts';
 import { at, burnOf, ompView, spent } from '../helpers/live.ts';
 import { attr, parts, text } from '../helpers/markup.ts';
+import { bandLabels, bandLines, barsOf, claudeView, keyText } from '../helpers/session-chart.ts';
 
 // The values of a chart's faint lines, the texts of its labels, which sit in its plot, laid over
 // it, and the texts of its times with each time's epoch ms and its place from the left, a percent.
@@ -43,34 +45,113 @@ test('Round scale of the burn rate chart', async () => {
   ]);
 });
 
-test('Context chart from 0% to 100%', async () => {
-  const contexts = [200_000, 730_000, 500_000];
-  const session = await ompView({ calls: contexts.map((context, i) => ({ at: at(`10:0${i}`), uncached: context, output: 10, context })) });
-
-  const chart = contextChart(session.context!);
-  const { lines, labels } = axesOf(chart);
-  assert.deepEqual(lines, [0, 0.5, 1]);
-  assert.deepEqual(labels, [
-    [0.5, '50%'],
-    [1, '100%'],
-  ]);
-  assert.equal(parts(chart, 'data-ref', '0.75').length, 1);
-  assert.equal(parts(chart, 'data-ref', '0.9').length, 1);
-});
-
-test('Scale of the prompt tokens', async () => {
+test("Context band's scale fits its highest bar", async () => {
+  // 110,000 prompt tokens in the highest bar, on a window of 1,000,000: 11%
   const session = await ompView({
     calls: [
-      { at: at('10:00'), read: 100_000, write: 50_000, uncached: 30_000, output: 900 },
-      { at: at('10:01'), read: 20_000, uncached: 1000, output: 300 },
+      { at: at('10:00'), read: 20_000, write: 10_000, uncached: 1000, output: 10, context: 31_000 },
+      { at: at('10:01'), read: 100_000, write: 9000, uncached: 1000, output: 10, context: 110_000 },
     ],
   });
 
-  const { lines, labels } = axesOf(tokensChart(session.tokens!));
-  assert.deepEqual(lines, [0, 100_000, 200_000]);
-  assert.deepEqual(labels, [
+  const chart = sessionChart(session);
+  assert.deepEqual(bandLines(chart, 'context'), [0, 100_000, 200_000]);
+  assert.deepEqual(bandLabels(chart, 'context'), [
+    [100_000, '100k · 10%'],
+    [200_000, '200k · 20%'],
+  ]);
+  assert.equal(parts(chart, 'data-ref').length, 0);
+  assert.doesNotMatch(keyText(chart), /75%|90%/);
+});
+
+test("Context band draws the window's lines it reaches", async () => {
+  const session = await ompView({
+    calls: [
+      { at: at('10:00'), read: 700_000, write: 90_000, uncached: 10_000, output: 10, context: 800_000 },
+      { at: at('10:01'), read: 700_000, write: 90_000, uncached: 10_000, output: 10, context: 800_000 },
+    ],
+  });
+
+  const chart = sessionChart(session);
+  assert.deepEqual(bandLines(chart, 'context'), [0, 500_000, 1_000_000]);
+  assert.deepEqual(bandLabels(chart, 'context'), [
+    [500_000, '500k · 50%'],
+    [1_000_000, '1M · 100%'],
+  ]);
+  assert.equal(parts(chart, 'data-ref', '0.75').length, 1);
+  assert.equal(parts(chart, 'data-ref', '0.9').length, 1);
+  assert.match(keyText(chart), /75% 90%$/);
+});
+
+test("Context band's scale without a window", async () => {
+  const session = await claudeView([
+    { at: at('10:00'), uncached: 100_000, output: 10 },
+    { at: at('10:10'), uncached: 181_586, output: 10 },
+  ]);
+
+  const chart = sessionChart(session);
+  assert.deepEqual(bandLines(chart, 'context'), [0, 100_000, 200_000]);
+  assert.deepEqual(bandLabels(chart, 'context'), [
     [100_000, '100k'],
     [200_000, '200k'],
+  ]);
+  assert.equal(parts(chart, 'data-ref').length, 0);
+});
+
+test('Times under the session chart', async () => {
+  // 12 calls a minute apart: the times are under the 1st, 4th, 7th and 10th bars, at most five
+  const session = await ompView({ calls: Array.from({ length: 12 }, (_, i) => ({ at: at('10:00') + i * MINUTE, uncached: 1000, output: 10 })) });
+
+  const chart = sessionChart(session);
+  const { times } = axesOf(chart);
+  assert.deepEqual(
+    times.map(({ text }) => text),
+    ['10:00', '10:03', '10:06', '10:09'],
+  );
+  assert.equal(text(parts(chart, 'data-part', 'bar-note')[0]), 'one bar per model call, in order');
+  // each under its bar's middle
+  const bars = barsOf(chart);
+  times.forEach(({ left }, i) => {
+    const [rect] = parts(bars[i * 3], 'x');
+    const centre = Number(attr(rect, 'x')) + Number(attr(rect, 'width')) / 2;
+    assert.ok(Math.abs(left - (centre / 360) * 100) < 0.01, `${left}% under its bar`);
+  });
+});
+
+test('Cost labels under a cent', async () => {
+  // $0.004 spent in all, $0.003 by the dearer call: a step of $0.002
+  const session = await ompView({
+    calls: [
+      { at: at('10:00'), uncached: 1000, output: 10, cost: 0.001 },
+      { at: at('10:01'), uncached: 1000, output: 10, cost: 0.003 },
+    ],
+  });
+
+  const chart = sessionChart(session);
+  for (const band of ['call', 'total']) {
+    assert.deepEqual(bandLines(chart, band), [0, 0.002, 0.004]);
+    assert.deepEqual(bandLabels(chart, band), [
+      [0.002, '$0.002'],
+      [0.004, '$0.004'],
+    ]);
+  }
+});
+
+test('Output and cost scales are rounded on their own', async () => {
+  const session = await ompView({
+    calls: [300, 500, 200].map((output, i) => ({ at: at(`10:0${i}`), uncached: 1000, output, cost: [0.1, 0.2, 0.4][i] })),
+  });
+
+  const chart = sessionChart(session);
+  assert.deepEqual(bandLines(chart, 'output'), [0, 500, 1000]);
+  assert.deepEqual(bandLabels(chart, 'output'), [
+    [500, '500'],
+    [1000, '1k'],
+  ]);
+  assert.deepEqual(bandLines(chart, 'call'), [0, 0.2, 0.4]);
+  assert.deepEqual(bandLabels(chart, 'call'), [
+    [0.2, '$0.20'],
+    [0.4, '$0.40'],
   ]);
 });
 
@@ -93,54 +174,4 @@ test('Times at round marks', async () => {
     assert.equal(new Date(t).getUTCSeconds(), 0);
     assert.ok(Math.abs(left - (minuteXs[(t - at('11:49')) / MINUTE] / 360) * 100) < 0.01, `${left}% under its minute`);
   }
-});
-
-test('Times under the tokens chart', async () => {
-  const clock = ['10:00', '10:01', '10:03', '10:10', '10:11', '10:30', '10:31', '10:32', '10:50'];
-  const session = await ompView({ calls: clock.map((hhmm) => ({ at: at(hhmm), uncached: 1000, output: 10 })) });
-
-  const chart = tokensChart(session.tokens!);
-  const { times } = axesOf(chart);
-  assert.deepEqual(
-    times.map(({ text }) => text),
-    ['10:00', '10:03', '10:11', '10:31', '10:50'],
-  );
-  // each under its bar: the first, third, fifth, seventh and ninth
-  const bars = parts(chart, 'data-bar');
-  times.forEach(({ left }, i) => {
-    const [rect] = parts(bars[i * 2], 'class');
-    const centre = Number(attr(rect, 'x')) + Number(attr(rect, 'width')) / 2;
-    assert.ok(Math.abs(left - (centre / 360) * 100) < 0.01, `${left}% under its bar`);
-  });
-});
-
-test('Time marks of a span under one minute', async () => {
-  // no whole minute in the span: its first and last times, which read alike, written once
-  const session = await ompView({ calls: [10, 50].map((seconds) => ({ at: at('10:00') + seconds * 1000, uncached: 1000, output: 10, context: 1000, cost: 0.1 })) });
-
-  assert.deepEqual(
-    axesOf(contextChart(session.context!)).times.map(({ text }) => text),
-    ['10:00'],
-  );
-  assert.deepEqual(
-    axesOf(costChart(session.cost!)).times.map(({ text }) => text),
-    ['10:00'],
-  );
-});
-
-test('Cost labels under a cent', async () => {
-  // $0.004 spent in all: a step of $0.002
-  const session = await ompView({
-    calls: [
-      { at: at('10:00'), uncached: 1000, output: 10, cost: 0.001 },
-      { at: at('10:01'), uncached: 1000, output: 10, cost: 0.003 },
-    ],
-  });
-
-  const { lines, labels } = axesOf(costChart(session.cost!));
-  assert.deepEqual(lines, [0, 0.002, 0.004]);
-  assert.deepEqual(labels, [
-    [0.002, '$0.002'],
-    [0.004, '$0.004'],
-  ]);
 });

@@ -1,19 +1,20 @@
 // The charts of the live panel, as markup: on the fleet screen, the burn rate of the last hour
 // stacked by session; on a card, the spark line of a session's recent contexts and the bar of its
-// context; on the session screen, the context over the whole session,
-// the tokens of each model call, the cost, and the bars of its sub-agents on one time axis; on
-// the Trace, its lanes on one time axis (`laneChart`); on a
+// context; on the session screen, the session chart (`sessionChart`), the context, output tokens
+// and cost of the whole session as four bands on one axis of its model calls, and the bars of its
+// sub-agents on one time axis; on the Trace, its lanes on one time axis (`laneChart`); on a
 // range tab, a figure by day or month (`rangeChart`), or a cost by day or month stacked by what
 // spent it (`stackedChart`). A
 // chart is an SVG as wide as its box (`width="100%"` over a `viewBox` 360 wide, stretched with
 // `preserveAspectRatio="none"`) with no text of its own: its headline, times, labels and notes are
 // HTML around it. Its colours come from the stylesheet (src/live/style.ts), by its classes and
-// attributes. Each of the four charts of the burn rate, context, tokens and cost has a round
-// scale (`scaleOf`), its faint lines in the SVG and their values laid over it in its plot, and
+// attributes. The burn rate chart and each band of the session chart have a round scale
+// (`scaleOf`), its faint lines in the SVG and their values laid over it in its plot, and
 // times of day under it (`clockMarks`, `timesRow`), and a crosshair and a box of values at each
 // of its points, hidden until the page shows one (`hovers`); its plot is one stop of the Tab key,
-// named by its title (`plot`). A session chart groups neighbouring
-// model calls to the room it has (`groupPoints`), and is not drawn without a point.
+// named by its title (`plot`). The session chart groups neighbouring
+// model calls to the room it has (`groupPoints`) and draws a group at its average per call, and
+// is not drawn without a point.
 // Pure: no DOM.
 
 import {
@@ -38,9 +39,6 @@ import { levelOf } from './levels.ts';
 // Width of every chart's viewBox, and the heights of the spark line's and the session charts'.
 const WIDTH = 360;
 const SPARK_HEIGHT = 40;
-const CONTEXT_HEIGHT = 120;
-const TOKENS_HEIGHT = 120;
-const COST_HEIGHT = 100;
 const BURN_HEIGHT = 80;
 const RANGE_HEIGHT = 100;
 const AGENT_HEIGHT = 10;
@@ -49,9 +47,6 @@ const LANE_HEIGHT = 12;
 const ROOM = 120;
 // Space kept inside a session chart's edges, so the dots of its first and last points show whole.
 const PAD = 4;
-// The compactions a box of the context chart gives at most, the newest, so that it stays within
-// the chart's height at the panel's narrowest; it says how many more there were.
-const BOX_COMPACTIONS = 2;
 // The characters, the ellipsis among them, a session's name keeps in a line of the burn rate
 // box, cut short there so the line stays one line at the panel's narrowest, 300 px, beside its
 // widest rate ($123.45/h): measured in headless Chrome, a title of words fits 12. The key under
@@ -77,17 +72,6 @@ const cssPercent = (share: number) => `${+(Math.min(1, Math.max(0, share)) * 100
 const svgOf = (name: string, height: number, attrs = '') =>
   `<svg data-chart="${name}"${attrs} width="100%" viewBox="0 0 ${WIDTH} ${height}" preserveAspectRatio="none">`;
 
-// `values` in at most `room` points, grouped as model calls are: each group dated by its last
-// value and taking that value, as the context after the last of the calls, or the cost a
-// session had spent by then.
-function groupValues(values: Value[], room: number): Value[] {
-  const points: Point[] = groupPoints(
-    values.map(({ t, v }) => ({ t, n: 1, read: 0, write: 0, uncached: 0, output: 0, cost: null, context: v })),
-    room,
-  );
-  return points.map(({ t, context }) => ({ t, v: context! }));
-}
-
 // The x of the time `t` on a chart that spans `times` from the first to the last.
 function timeScale(times: number[]) {
   const first = Math.min(...times);
@@ -100,21 +84,26 @@ const valueScale = (height: number, top: number) => (v: number) => at(height - P
 
 // The round scale of a chart `height` high whose highest value is `top`, from 0 at the bottom to
 // two steps at the top, the step the smallest of 1, 2 or 5 × 10ⁿ whose double reaches `top` (of
-// 1 when `top` is 0): `y` the y of a value, `lines` the SVG's faint lines at 0, one and two
-// steps, and `labels` the values of those at one and two steps, as `format` writes them for the
-// step, each laid over the chart at its left, under its line.
-function scaleOf(height: number, top: number, format: (v: number, step: number) => string) {
+// 1 when `top` is 0): `y` the y of a value, `top` the value of the highest line, `lines` the SVG's
+// faint lines at 0, one and two steps, and `labels` the values of those at one and two steps, as
+// `format` writes them for the step, each laid over the chart at its left, under its line. A band
+// of a taller chart (`frame`) is `offset` down from the chart's top, the chart `total` high, and
+// marks its lines and labels with its name `band`.
+function scaleOf(height: number, top: number, format: (v: number, step: number) => string, frame = { band: '', offset: 0, total: height }) {
   const reach = top || 1;
   const power = 10 ** Math.floor(Math.log10(reach / 2));
   const step = [1, 2, 5, 10].map((m) => +(m * power).toPrecision(12)).find((candidate) => 2 * candidate >= reach)!;
-  const y = valueScale(height, 2 * step);
+  const inside = valueScale(height, 2 * step);
+  const y = (v: number) => at(frame.offset + inside(v));
   const values = [0, step, 2 * step];
+  const band = frame.band ? ` data-band="${frame.band}"` : '';
   return {
     y,
-    lines: values.map((v) => `<line data-scale="${valueText(v)}" x1="0" x2="${WIDTH}" y1="${y(v)}" y2="${y(v)}"/>`).join(''),
+    top: 2 * step,
+    lines: values.map((v) => `<line${band} data-scale="${valueText(v)}" x1="0" x2="${WIDTH}" y1="${y(v)}" y2="${y(v)}"/>`).join(''),
     labels: values
       .slice(1)
-      .map((v) => `<span data-label="${valueText(v)}" class="num" style="top:${cssPercent(y(v) / height)}">${format(v, step)}</span>`)
+      .map((v) => `<span${band} data-label="${valueText(v)}" class="num" style="top:${cssPercent(y(v) / frame.total)}">${format(v, step)}</span>`)
       .join(''),
   };
 }
@@ -204,8 +193,8 @@ function axis(times: number[]) {
   return `<div class="row axis muted"><span class="num">${first}</span><span class="grow"></span>${last === first ? '' : `<span class="num">${last}</span>`}</div>`;
 }
 
-// A session chart's card: the title `title`, with `aside` beside it, then `body`.
-const card = (title: string, aside: string, body: string) => `<div class="chart"><div class="row"><b class="grow">${title}</b>${aside}</div>${body}</div>`;
+// A session chart's card, of the extra class `cls` when given: the title `title`, with `aside` beside it, then `body`.
+const card = (title: string, aside: string, body: string, cls = '') => `<div class="chart${cls}"><div class="row"><b class="grow">${title}</b>${aside}</div>${body}</div>`;
 
 // The spark line of `contexts`, oldest first, from 0 at the bottom to the largest at the top; ''
 // when there is none. One context is drawn as a level line.
@@ -233,63 +222,6 @@ export function contextBar(percent: number, compactAt: Num): string {
   );
 }
 
-// The context over the whole session, in at most `room` points. With a window, each point is
-// the context's share of it, its segment in the colour of its level, with lines at 75% and 90%
-// whose percents are written beside the chart, so no level is told by colour alone; under the
-// latest percent, the peak, the compactions and the tokens left before the harness
-// compacts on its own. Without one (class `plain`), each point is the context in tokens, with no
-// percent and no level, under the latest tokens and the peak. Each compaction is marked at its
-// time, with its tokens before and after. A point's box gives its time, its percent with a
-// window, its tokens, and the compactions after the point before it and at or before it: the
-// newest BOX_COMPACTIONS, each with its tokens before and after, and how many more.
-export function contextChart(context: Context, room = ROOM): string {
-  if (context.points.length === 0) return '';
-  const { window, latest, peak, marks } = context;
-  const shares = typeof window === 'number';
-  const grouped = groupValues(context.points, room);
-  const points = grouped.map(({ t, v }) => ({ t, v: shares ? v / window : v }));
-  const times = [...points.map(({ t }) => t), ...marks.map(({ t }) => t)];
-  const x = timeScale(times);
-  const scale = scaleOf(CONTEXT_HEIGHT, Math.max(shares ? 1 : 0, ...points.map(({ v }) => v)), shares ? formatPercent : formatTokens);
-  const { y } = scale;
-  const refs = shares ? [0.75, 0.9].map((share) => `<line data-ref="${share}" x1="0" x2="${WIDTH}" y1="${y(share)}" y2="${y(share)}"/>`).join('') : '';
-  const lines = marks.map(({ t, before, after }) => `<line data-mark data-t="${t}" data-before="${before}" data-after="${after}" x1="${x(t)}" x2="${x(t)}" y1="0" y2="${CONTEXT_HEIGHT}"/>`).join('');
-  // each point a segment from the point before it, in the colour of its level; the first a dot
-  const xy = points.map(({ t, v }) => `${x(t)} ${y(v)}`);
-  const line = points
-    .map(({ t, v }, i) => `<path data-t="${t}" data-v="${valueText(v)}"${shares ? ` class="lvl-${levelOf(v)}"` : ''} d="M${xy[i - 1] ?? xy[i]} L${xy[i]}"/>`)
-    .join('');
-  const notes = marks.map(({ t, before, after }) => `<span>compacted <span class="num">${formatClock(t)}</span> <span class="num">${orNa(before, formatTokens)} → ${orNa(after, formatTokens)}</span></span>`).join('');
-  // each line of a box's compactions a value alone, so that at the panel's narrowest it wraps at
-  // its spaces rather than cut its label short
-  const hover = hovers(
-    CONTEXT_HEIGHT,
-    points.map(({ t, v }, i) => {
-      const compacted = marks.filter((mark) => (i === 0 || mark.t > points[i - 1].t) && mark.t <= t);
-      return {
-        t,
-        x: x(t),
-        dots: [{ y: y(v), kind: shares ? `lvl-${levelOf(v)}` : '' }],
-        head: formatClock(t),
-        rows: [
-          ['', `${shares ? `${formatPercent(v)} · ` : ''}${formatCount(grouped[i].v)} tokens`],
-          ...compacted.slice(-BOX_COMPACTIONS).map(({ t: when, before, after }): Row => ['', `compacted ${formatClock(when)} ${formatCount(before)} → ${formatCount(after)}`]),
-          ...(compacted.length > BOX_COMPACTIONS ? [['', `+${compacted.length - BOX_COMPACTIONS} more compaction${compacted.length - BOX_COMPACTIONS === 1 ? '' : 's'}`] as Row] : []),
-        ],
-      };
-    }),
-  );
-  const refKeys = shares ? '<div class="row key muted"><span><i class="lvl-hot"></i><span class="num">75%</span></span><span><i class="lvl-critical"></i><span class="num">90%</span></span></div>' : '';
-  const title = 'Context';
-  return card(
-    title,
-    '',
-    `<div class="row headline">${contextHeadline(context)}</div>` +
-      plot(title, `${svgOf('context', CONTEXT_HEIGHT, shares ? '' : ' class="plain"')}${scale.lines}${refs}${lines}${line}${hover.crosses}</svg>`, scale.labels + hover.boxes) +
-      `${clockMarks(times, x)}${refKeys}${notes ? `<div class="row marks muted">${notes}</div>` : ''}`,
-  );
-}
-
 // The headline of the context chart: with a window, the latest percent in the colour of its
 // level, then the peak percent, the compactions and the tokens left before the harness compacts
 // on its own; without one, the latest tokens and the peak.
@@ -312,70 +244,194 @@ const TOKEN_KINDS = [
   ['output', 'output'],
 ] as const;
 
-// The tokens of each model call, in at most `room` bars, in their order: the prompt tokens read
-// from the cache, written to it and not cached, stacked, and the output tokens as a line on a
-// scale of their own; the session's cache hit rate beside the title, and under the chart a note
-// of the cold starts, none without one. Each bar carries how many calls it holds and, when that is
-// several, their span, from the last call of the bar before it to its own last call: `4 calls
-// between 12:01 and 12:09`, the first bar's `4 calls up to 12:09`. A bar's box begins with that
-// span, or the time of its one call, then gives each kind of its tokens.
-export function tokensChart(tokens: Tokens, room = ROOM): string {
-  if (tokens.points.length === 0) return '';
-  const points: Point[] = groupPoints(tokens.points, room);
-  const slot = WIDTH / points.length;
-  const width = at(slot * 0.7);
-  const { y: promptScale, lines: scaleLines, labels: scaleLabels } = scaleOf(TOKENS_HEIGHT, Math.max(...points.map(({ read, write, uncached }) => read + write + uncached)), formatTokens);
-  // the left of the bar `i`
-  const barX = (i: number) => at(i * slot + (slot - width) / 2);
-  // the x of the middle of the bar `i`
-  const middle = (i: number) => at(barX(i) + width / 2);
-  const outputScale = valueScale(TOKENS_HEIGHT, Math.max(...points.map(({ output }) => output)));
-  const heads = points.map(({ t, n }, i) => (n > 1 ? `${n} calls ${i === 0 ? 'up to' : `between ${formatClock(points[i - 1].t)} and`} ${formatClock(t)}` : formatClock(t)));
-  // each kind of the tokens of the bar `i`, in the order of TOKEN_KINDS: its value, the y of its
-  // dot and its rect, the prompt kinds stacked in the bar and the output, on its own scale, none
-  const kinds = points.map((point, i) => {
-    let below = 0;
-    return TOKEN_KINDS.map(([field]) => {
-      const value = point[field];
-      if (field === 'output') return { value, top: outputScale(value), rect: '' };
-      const top = promptScale(below + value);
-      const rect = `<rect class="k-${field}" x="${barX(i)}" y="${top}" width="${width}" height="${at(promptScale(below) - top)}"/>`;
-      below += value;
-      return { value, top, rect };
-    });
+// The bands of the session chart, top to bottom, each the height of its plot in the chart's units;
+// each has a row of NAME_ROW for its name over it, and BAND_GAP under it.
+const BANDS = { context: 96, output: 36, call: 40, total: 52 } as const;
+const BAND_NAMES = { context: 'Context', output: 'Output', call: 'Cost per call', total: 'Cost so far' } as const;
+const NAME_ROW = 14;
+const BAND_GAP = 6;
+// The widest a bar is, in the chart's units, however few its calls.
+const BAR_MAX = 14;
+export const SESSION_TITLE = 'Context, tokens and cost';
+
+// A bar of the session chart: `n` model calls, dated by the last, at their average per call, the
+// tokens to a whole token, the cost null when one of them logged none, and the context the last
+// of them that logged one gave (null: none did).
+type Bar = { t: number; n: number; read: number; write: number; uncached: number; output: number; cost: number | null; context: number | null };
+const averaged = ({ t, n, read, write, uncached, output, cost, context }: Point): Bar => ({
+  t,
+  n,
+  read: Math.round(read / n),
+  write: Math.round(write / n),
+  uncached: Math.round(uncached / n),
+  output: Math.round(output / n),
+  cost: cost === null ? null : cost / n,
+  context,
+});
+
+// The session chart, in the card titled SESSION_TITLE: one plot of up to four bands on one axis
+// of the session's model calls, one slot of equal width per bar, in their order, in at most `room`
+// bars: Context, the prompt tokens of each bar stacked (read from the cache, written to it, not
+// cached), on the round scale of the highest bar, in tokens and, with a window, its share of it,
+// with the lines at 75% and 90% of the window only where that scale reaches them; Output, the
+// output tokens; Cost per call, drawn only when a bar logged a cost; and Cost so far, the step
+// lines of the cost of the session's own turns and of its sub-agents, each drawn only when its
+// series can be read and holds a point, from what the session had spent by each bar's time and,
+// at the last bar, what it has spent to date. A bar of several calls is drawn at their average
+// per call, and its box says so; a bar one of whose calls logged no cost has no cost bar. Each
+// compaction is a line across the Context band before the first bar at or after its time. A
+// band has a scale of its own and no unit shares one. One crosshair crosses all the bands, and
+// the box of each bar gives its context, its tokens, its cost and what the session had spent by
+// then, n/a for what cannot be read. Under the title: the cache hit rate, the context headline,
+// then `costBlock`, the cost's total and where it comes from, as the session screen writes them;
+// under the plot, the times of at most five bars, what a bar is, the key, the notes of the
+// compactions and of the cold starts. '' without a model call.
+export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'context' | 'tokens' | 'cost'>, room = ROOM, costBlock = ''): string {
+  if (!tokens || tokens.points.length === 0) return '';
+  const bars = groupPoints(tokens.points, room).map(averaged);
+  const count = bars.length;
+  const slot = WIDTH / count;
+  const width = at(Math.min(slot * 0.7, BAR_MAX));
+  // the x of the middle of the bar `i`, and of the left edge of its slot
+  const middle = (i: number) => at((i + 0.5) * slot);
+  const barX = (i: number) => at(middle(i) - width / 2);
+  const window = context?.window;
+  const shares = typeof window === 'number';
+
+  // what the session had spent on its own turns or its sub-agents by the bar `i`: n/a when that
+  // series cannot be read, and at the last bar the end of the series
+  const spentBy = (name: 'own' | 'sub', i: number): Num => {
+    const series = cost?.[name] ?? 'n/a';
+    if (series === 'n/a') return series;
+    return i === count - 1 ? (series.at(-1)?.v ?? 0) : costAt(cost!, bars[i].t)[name];
+  };
+  const layers = (['own', 'sub'] as const).filter((name) => {
+    const series = cost?.[name];
+    return series !== undefined && series !== 'n/a' && series.length > 0;
   });
-  const bars = points
-    .map(({ n }, i) => {
-      const span = n > 1 ? ` data-span="${heads[i]}"` : '';
-      const values = TOKEN_KINDS.map(([field], k) => ` data-${field}="${kinds[i][k].value}"`).join('');
-      return `<g data-bar data-calls="${n}"${span}${values}>${kinds[i].map(({ rect }) => rect).join('')}</g>`;
+  const bands = ['context', 'output', ...(bars.some(({ cost: logged }) => logged !== null) ? ['call'] : []), ...(layers.length > 0 ? ['total'] : [])] as (keyof typeof BANDS)[];
+  let used = 0;
+  const frames = new Map(
+    bands.map((band) => {
+      const frame = { top: used + NAME_ROW, h: BANDS[band] };
+      used = frame.top + frame.h + BAND_GAP;
+      return [band, frame];
+    }),
+  );
+  const height = used - BAND_GAP;
+  const scaleOfBand = (band: keyof typeof BANDS, highest: number, format: (v: number, step: number) => string) => scaleOf(frames.get(band)!.h, highest, format, { band, offset: frames.get(band)!.top, total: height });
+
+  const prompts = bars.map(({ read, write, uncached }) => read + write + uncached);
+  const contextScale = scaleOfBand('context', Math.max(...prompts), (v) => (shares ? `${formatTokens(v)}<span class="share"><span class="sep"> · </span>${formatPercent(v / window)}</span>` : formatTokens(v)));
+  const outputScale = scaleOfBand('output', Math.max(...bars.map(({ output }) => output)), formatTokens);
+  const callScale = bands.includes('call') ? scaleOfBand('call', Math.max(...bars.map(({ cost: logged }) => logged ?? 0)), usdLabel) : null;
+  const spentValues = layers.flatMap((name) => bars.map((_, i) => spentBy(name, i) as number));
+  const totalScale = bands.includes('total') ? scaleOfBand('total', Math.max(...spentValues), usdLabel) : null;
+  const scales = [contextScale, outputScale, callScale, totalScale].flatMap((scale) => (scale ? [scale] : []));
+
+  // each bar's marks, at its x: the prompt tokens stacked from the bottom of the Context band, the
+  // output tokens and the cost from the bottom of theirs; `tops` the y of each dot
+  const base = (band: keyof typeof BANDS) => at(frames.get(band)!.top + frames.get(band)!.h - PAD);
+  const rect = (kind: string, i: number, top: number, bottom: number) => `<rect class="k-${kind}" x="${barX(i)}" y="${top}" width="${width}" height="${at(Math.max(0, bottom - top))}"/>`;
+  const drawn = bars.map((bar, i) => {
+    let below = 0;
+    const stack = TOKEN_KINDS.slice(0, 3).map(([field]) => {
+      const top = contextScale.y(below + bar[field]);
+      const marks = { top, rect: rect(field, i, top, contextScale.y(below)) };
+      below += bar[field];
+      return marks;
+    });
+    const output = { top: outputScale.y(bar.output), rect: rect('output', i, outputScale.y(bar.output), base('output')) };
+    const paid = bar.cost === null || !callScale ? null : { top: callScale.y(bar.cost), rect: rect('cost', i, callScale.y(bar.cost), base('call')) };
+    return { stack, output, paid };
+  });
+  const groups = bars
+    .map((bar, i) => {
+      const { stack, output, paid } = drawn[i];
+      const values = TOKEN_KINDS.map(([field]) => ` data-${field}="${bar[field]}"`).join('');
+      return `<g data-bar data-calls="${bar.n}"${values}${bar.cost === null ? '' : ` data-cost="${valueText(bar.cost)}"`}>${stack.map(({ rect: mark }) => mark).join('')}${output.rect}${paid?.rect ?? ''}</g>`;
     })
     .join('');
+
+  // the lines of the window's 75% and 90%, where the Context band's scale reaches them
+  const reached = shares ? [0.75, 0.9].map((share) => ({ share, tokens: share * window })).filter(({ tokens }) => tokens <= contextScale.top) : [];
+  const refs = reached.map(({ share, tokens }) => `<line data-ref="${share}" x1="0" x2="${WIDTH}" y1="${contextScale.y(tokens)}" y2="${contextScale.y(tokens)}"/>`).join('');
+  // each compaction, before the first bar at or after it, else after the last
+  const marks = context?.marks ?? [];
+  const compactions = marks
+    .map(({ t, before, after }) => {
+      const first = bars.findIndex((bar) => bar.t >= t);
+      const x = first === -1 ? WIDTH : at(first * slot);
+      const { top, h } = frames.get('context')!;
+      return `<line data-mark data-t="${t}" data-before="${before}" data-after="${after}" x1="${x}" x2="${x}" y1="${top}" y2="${top + h}"/>`;
+    })
+    .join('');
+  const notes = marks.map(({ t, before, after }) => `<span>compacted <span class="num">${formatClock(t)}</span> <span class="num">${orNa(before, formatTokens)} → ${orNa(after, formatTokens)}</span></span>`).join('');
+
+  // the step line of each cost layer, through the bars' middles, with a dot at each
+  const lines = totalScale
+    ? layers
+        .map((name) => {
+          const values = bars.map((_, i) => spentBy(name, i) as number);
+          const points = values.map((v, i): [number, number] => [middle(i), totalScale.y(v)]);
+          const steps = points.map(([px, py], i) => (i === 0 ? `M${px} ${py}` : `L${px} ${points[i - 1][1]} L${px} ${py}`)).join(' ');
+          const dots = points.map(([px, py], i) => `<path data-t="${bars[i].t}" data-v="${valueText(values[i])}" d="M${px} ${py} L${px} ${py}"/>`).join('');
+          return `<g data-layer="${name}" data-last="${valueText(values.at(-1)!)}"><path d="${steps}"/>${dots}</g>`;
+        })
+        .join('')
+    : '';
+
+  // a bar's box: its time, or its span and that it is an average; its context; its tokens; its
+  // cost; and what the session had spent by then
+  const contextText = (logged: number | null) => (logged === null ? 'n/a' : `${shares ? `${formatPercent(logged / window)} · ` : ''}${formatCount(logged)} tokens`);
   const hover = hovers(
-    TOKENS_HEIGHT,
-    points.map(({ t }, i) => ({
-      t,
-      x: middle(i),
-      dots: TOKEN_KINDS.map(([field], k) => ({ y: kinds[i][k].top, kind: `k-${field}` })),
-      head: heads[i],
-      rows: TOKEN_KINDS.map(([field, name], k): Row => [name, formatCount(kinds[i][k].value), `k-${field}`]),
-    })),
+    height,
+    bars.map((bar, i) => {
+      const own = spentBy('own', i);
+      const sub = spentBy('sub', i);
+      const { stack, output, paid } = drawn[i];
+      return {
+        t: bar.t,
+        x: middle(i),
+        dots: [
+          ...stack.map(({ top }, k) => ({ y: top, kind: `k-${TOKEN_KINDS[k][0]}` })),
+          { y: output.top, kind: 'k-output' },
+          ...(paid ? [{ y: paid.top, kind: 'k-cost' }] : []),
+          ...layers.map((name) => ({ y: totalScale!.y(spentBy(name, i) as number), kind: `k-${name}` })),
+        ],
+        head: bar.n > 1 ? `${bar.n} calls ${i === 0 ? 'up to' : `between ${formatClock(bars[i - 1].t)} and`} ${formatClock(bar.t)} · average per call` : formatClock(bar.t),
+        rows: [
+          ['context', contextText(bar.context)],
+          ...TOKEN_KINDS.map(([field, name]): Row => [name, formatCount(bar[field]), `k-${field}`]),
+          ['cost per call', bar.cost === null ? 'n/a' : formatCost(bar.cost), 'k-cost'],
+          ['own turns so far', formatCost(own), 'k-own'],
+          ['sub-agents so far', formatCost(sub), 'k-sub'],
+          ['total so far', own === 'n/a' || sub === 'n/a' ? 'n/a' : formatCost(own + sub)],
+        ],
+      };
+    }),
   );
-  const output = `<polyline data-output class="k-output" points="${points.map(({ output: value }, i) => `${at((i + 0.5) * slot)} ${outputScale(value)}`).join(' ')}"/>`;
-  const keys = TOKEN_KINDS.map(([field, name]) => `<span><i class="k-${field}"></i>${name}</span>`).join('');
+
+  const names = bands.map((band) => `<span data-band-name="${band}" style="top:${cssPercent(frames.get(band)!.top / height - NAME_ROW / height)}">${BAND_NAMES[band]}</span>`).join('');
+  const kinds = [...TOKEN_KINDS.map(([field, name]) => `<span><i class="k-${field}"></i>${name}</span>`), ...(callScale ? ['<span><i class="k-cost"></i>cost per call</span>'] : [])];
+  const spent = layers.map((name) => `<span><i class="k-${name}"></i>${name === 'own' ? 'own turns' : 'sub-agents'} <span class="num">${formatCost(spentBy(name, count - 1))}</span></span>`);
+  const refKeys = reached.length > 0 ? ['<span><i class="lvl-hot"></i><span class="num">75%</span></span><span><i class="lvl-critical"></i><span class="num">90%</span></span>'] : [];
   const { cold } = tokens;
-  const note = cold
+  const coldNote = cold
     ? `<div data-part="cold-note" class="muted"><span class="num">${cold.count}</span> cold start${cold.count === 1 ? '' : 's'} · <span class="num">${formatTokens(cold.tokens)}</span> written again · <span class="num">${formatCost(cold.cost)}</span></div>`
     : '';
-  const title = 'Tokens per model call';
+  const first = bars[0].n;
   return card(
-    title,
+    SESSION_TITLE,
     `<span class="muted">cache hit ${num('hitRate', formatPercent(tokens.hitRate))}</span>`,
-    // the faint lines over the bars, so that a bar does not hide them
-    plot(title, `${svgOf('tokens', TOKENS_HEIGHT)}${bars}${scaleLines}${output}${hover.crosses}</svg>`, scaleLabels + hover.boxes) +
+    `${context ? `<div class="row headline">${contextHeadline(context)}</div>` : ''}${costBlock}` +
+      // the faint lines over the bars, so that a bar does not hide them
+      plot(SESSION_TITLE, `${svgOf('session', height, ` height="${height}"`)}${groups}${scales.map(({ lines: faint }) => faint).join('')}${refs}${compactions}${lines}${hover.crosses}</svg>`, scales.map(({ labels }) => labels).join('') + names + hover.boxes) +
       // the first bar and every n-th one after it, at most five, each with the time of its last call
-      timesRow(points.flatMap(({ t }, i) => (i % Math.ceil(points.length / 5) === 0 ? [{ t, x: middle(i) }] : []))) +
-      `<div class="row key muted">${keys}</div>${note}`,
+      timesRow(bars.flatMap(({ t }, i) => (i % Math.ceil(count / 5) === 0 ? [{ t, x: middle(i) }] : []))) +
+      `<div data-part="bar-note" class="muted">${first > 1 ? `each bar averages ${first} model calls, in order` : 'one bar per model call, in order'}</div>` +
+      `<div class="row key muted">${[...kinds, ...spent, ...refKeys].join('')}</div>${notes ? `<div class="row marks muted">${notes}</div>` : ''}${coldNote}`,
+    ' session-chart',
   );
 }
 
@@ -387,54 +443,6 @@ export function costAt(cost: Cost, t: number): { own: Num; sub: Num } {
   return { own: spent(cost.own), sub: spent(cost.sub) };
 }
 
-// The cost of the session over time, in at most `room` points of time: a step line of what it
-// had spent on its own model calls and one of its sub-agents (`costAt`), each drawn only when
-// its series can be read and holds a point. The total, and where it comes from, are the session
-// screen's to write. A point's box gives its time, what the session had spent then on its own
-// model calls and on its sub-agents, and their total.
-export function costChart(cost: Cost, room = ROOM): string {
-  const layers = (['own', 'sub'] as const).filter((name) => {
-    const series = cost[name];
-    return series !== 'n/a' && series.length > 0;
-  });
-  if (layers.length === 0) return '';
-  const all = layers.flatMap((name) => cost[name] as Value[]).sort((a, b) => a.t - b.t);
-  const times = groupValues(all, room).map(({ t }) => t);
-  const spent = times.map((t) => costAt(cost, t));
-  const x = timeScale(times);
-  const scale = scaleOf(COST_HEIGHT, Math.max(...layers.flatMap((name) => spent.map((then) => then[name] as number))), usdLabel);
-  const { y } = scale;
-  const drawn = layers
-    .map((name) => {
-      const values = spent.map((then) => then[name] as number);
-      const points = values.map((v, i): [number, number] => [x(times[i]), y(v)]);
-      const steps = points.map(([px, py], i) => (i === 0 ? `M${px} ${py}` : `L${px} ${points[i - 1][1]} L${px} ${py}`)).join(' ');
-      const dots = points.map(([px, py], i) => `<path data-t="${times[i]}" data-v="${valueText(values[i])}" d="M${px} ${py} L${px} ${py}"/>`).join('');
-      return `<g data-layer="${name}" data-last="${valueText(values.at(-1)!)}"><path d="${steps}"/>${dots}</g>`;
-    })
-    .join('');
-  const hover = hovers(
-    COST_HEIGHT,
-    times.map((t, i) => {
-      const { own, sub } = spent[i];
-      return {
-        t,
-        x: x(t),
-        dots: layers.map((name) => ({ y: y(spent[i][name] as number), kind: `k-${name}` })),
-        head: formatClock(t),
-        rows: [
-          ['own', formatCost(own), 'k-own'],
-          ['sub-agents', formatCost(sub), 'k-sub'],
-          ['total', own === 'n/a' || sub === 'n/a' ? 'n/a' : formatCost(own + sub)],
-        ],
-      };
-    }),
-  );
-  const last = costAt(cost, times.at(-1)!);
-  const keys = layers.map((name) => `<span><i class="k-${name}"></i>${name === 'own' ? 'own turns' : 'sub-agents'} <span class="num">${formatCost(last[name])}</span></span>`).join('');
-  const title = 'Cost';
-  return card(title, '', `${plot(title, `${svgOf('cost', COST_HEIGHT)}${scale.lines}${drawn}${hover.crosses}</svg>`, scale.labels + hover.boxes)}${clockMarks(times, x)}<div class="row key muted">${keys}</div>`);
-}
 
 // The title of the burn rate chart, which the fleet screen's burn rate card writes over it.
 export const BURN_TITLE = 'Burn rate';

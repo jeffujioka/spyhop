@@ -64,10 +64,10 @@ test('Cost of a Claude Code session with sub-agents', async () => {
 
   assert.equal(figure(html, 'cost'), '$39.33');
   assert.equal(figure(html, 'subShare'), 'n/a');
-  const [costCard] = parts(html, 'class', 'cost-card');
+  const [costCard] = parts(html, 'class', 'chart session-chart');
   assert.equal(figure(costCard, 'total'), '$39.33');
   assert.equal(figure(costCard, 'perHour'), '$13.11/h');
-  assert.deepEqual(parts(html, 'data-chart', 'cost'), []);
+  assert.deepEqual(parts(costCard, 'data-layer'), []);
   assert.equal(figure(sectionOf(html), 'subCost'), 'n/a');
 });
 

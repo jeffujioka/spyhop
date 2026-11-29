@@ -1,8 +1,6 @@
 // The session screen of the live panel, as markup, under the tab bar with Live shown: the header,
 // with the back control, the Orca
 // state and the title, and the Focus button when the agent has a pane; under it, the Figures and
-// Trace switch. With Figures: the four figures; the
-// context, tokens and cost cards; then the Sub-agents, Tools, Models and Session sections. With
 // Trace: the session's Trace (src/live/trace.ts), once an answer brings it. A part
 // with nothing to show is not drawn; a figure that cannot be read reads n/a. While the session's
 // sub-agents are being read, its cost says how many are. Until the session is answered, the
@@ -13,7 +11,7 @@
 import { formatAge, formatCost, formatCostPerHour, formatCount, formatDate, formatDay, formatDuration, formatPercent, formatSeconds, formatTokens, orNa } from '../core/format.js';
 import { HARNESS_NAMES } from '../agent-cards.ts';
 import type { CardView, PastAnswer, Range, RangeTab, SessionView, SubAgentView } from '../protocol.ts';
-import { agentBars, contextChart, costChart, tokensChart } from './charts.ts';
+import { agentBars, SESSION_TITLE, sessionChart } from './charts.ts';
 import { readingNote } from './fleet.ts';
 import { costPart, esc, NAMED_ROWS, num, topRows } from './html.ts';
 import { tabBar } from './tabs.ts';
@@ -57,18 +55,25 @@ function figures({ cost, subShare, tokens, cacheShare, calls, failedTools, durat
   return `<div class="figures">${items.map(([caption, value, line]) => `<div class="figure"><div class="muted">${caption}</div>${value}<div class="muted">${line}</div></div>`).join('')}</div>`;
 }
 
-// The cost card: the cost chart, and the total and the cost per hour; under them, where the total
-// comes from, the one place of the panel that says so: the part from tokens at GitHub prices and
-// the part as the harness logged it, each left out when it is 0 (under half a cent) or not known;
-// then, when the harness logged part of the session's cost without a model call, how much, which
-// the chart does not draw. The stylesheet puts them under the chart's title.
-function costCard(cost: NonNullable<SessionView['cost']>, { copilot, logged }: SessionView['costFrom']) {
+// The cost block of the session chart's card: the total and the cost per hour; under them, where
+// the total comes from, the one place of the panel that says so: the part from tokens at GitHub
+// prices and the part as the harness logged it, each left out when it is 0 (under half a cent) or
+// not known; then, when the harness logged part of the session's cost without a model call, how
+// much, which the chart does not draw.
+function costBlock(cost: NonNullable<SessionView['cost']>, { copilot, logged }: SessionView['costFrom']) {
   const noCall = cost.noCall === null ? '' : `<div class="muted">${num('noCall', formatCost(cost.noCall))} logged without a model call</div>`;
   return (
-    `<div class="cost-card">${costChart(cost)}<div class="row headline">${num('total', formatCost(cost.total))}` +
+    `<div class="cost-block"><div class="row headline">${num('total', formatCost(cost.total))}` +
     `<span class="grow"></span>${num('perHour', formatCostPerHour(cost.perHour))}</div>` +
     `${costPart('copilot', copilot, 'from tokens at GitHub prices')}${costPart('logged', logged, `as ${esc(cost.harness)} logged it`)}${noCall}</div>`
   );
+}
+
+// The session chart's card with the cost block in it; without a model call the chart is not drawn,
+// and the cost block, which can still hold a cost logged without one, stands in a card alone.
+function sessionCard(view: SessionView) {
+  const block = view.cost ? costBlock(view.cost, view.costFrom) : '';
+  return sessionChart(view, undefined, block) || (block ? `<div class="chart session-chart"><div class="row"><b class="grow">${SESSION_TITLE}</b></div>${block}</div>` : '');
 }
 
 // A section's heading: its title, with `aside` beside it.
@@ -171,7 +176,7 @@ export function sessionScreen(view: SessionView | null, ui: SessionUi): string {
   if (ui.trace) return `${top}${traceOf(view.trace)}</main>`;
   return (
     `${top}${figures(view.figures, view.card.reading)}` +
-    `${view.context ? contextChart(view.context) : ''}${view.tokens ? tokensChart(view.tokens) : ''}${view.cost ? costCard(view.cost, view.costFrom) : ''}` +
+    sessionCard(view) +
     `${view.subAgents ? subAgents(view.subAgents, ui) : ''}${view.tools ? tools(view.tools) : ''}${models(view.models)}${session(view.session)}</main>`
   );
 }

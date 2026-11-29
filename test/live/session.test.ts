@@ -14,7 +14,7 @@ import { NOW, workspace } from '../helpers/agent-cards.ts';
 import { setEnv } from '../helpers/env.ts';
 import { tempHome } from '../helpers/files.ts';
 import { claudeCalls, claudeSession, MODEL, ompCalls, ompSession, sessionOf, toolCalls } from '../helpers/live.ts';
-import { figure, parts, text, textOutsideFigures } from '../helpers/markup.ts';
+import { attr, figure, parts, text, textOutsideFigures } from '../helpers/markup.ts';
 import { DEVBOX, DEVBOX_LISTS } from '../helpers/orca-answers.ts';
 import type { HostWorkspace } from '../helpers/orca-host.ts';
 
@@ -65,7 +65,30 @@ test('Duration and start', async () => {
   assert.equal(figure(html, 'start'), 'Wed 15:33');
 });
 
-test('Cost card says where the cost comes from', async () => {
+test('One session chart in place of three charts', async () => {
+  const { html } = await sessionOf(ompAgent('Fix the login bug'), {
+    prepare: (home) =>
+      ompSession(home, join(workspace(home, 'api-main'), 'login'), {
+        title: 'Fix the login bug',
+        calls: [
+          { at: NOW - 2 * MINUTE, read: 900, uncached: 100, output: 10, cost: 0.25 },
+          { at: NOW - MINUTE, read: 900, uncached: 100, output: 10, cost: 0.75 },
+        ],
+      }),
+  });
+
+  const cards = parts(html, 'class', 'chart session-chart');
+  assert.equal(cards.length, 1);
+  assert.match(text(parts(cards[0], 'class', 'row')[0]), /^Context, tokens and cost cache hit /);
+  assert.deepEqual(parts(html, 'data-chart').map((chart) => attr(chart, 'data-chart')).filter((name) => ['context', 'tokens', 'cost', 'session'].includes(name!)), ['session']);
+  assert.doesNotMatch(text(html), /Tokens per model call/);
+  // the figures row before the chart's card, the Models and Session sections after it
+  const order = ['class="figures"', 'class="chart session-chart"', 'data-part="models"', 'data-part="session"'].map((mark) => html.indexOf(mark));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+  assert.ok(order.every((place) => place >= 0));
+});
+
+test('Session chart says where the cost comes from', async () => {
   const { html, fleet } = await sessionOf(ompAgent('Fix the login bug'), {
     prepare: (home) =>
       ompSession(home, join(workspace(home, 'api-main'), 'login'), {
@@ -77,10 +100,10 @@ test('Cost card says where the cost comes from', async () => {
       }),
   });
 
-  const [costCard] = parts(html, 'class', 'cost-card');
+  const [costCard] = parts(html, 'class', 'chart session-chart');
   assert.equal(figure(costCard, 'total'), '$1.00');
   assert.match(text(costCard), /\$1\.00 as omp logged it/);
-  assert.equal(parts(costCard, 'data-chart', 'cost').length, 1);
+  assert.equal(parts(costCard, 'data-chart', 'session').length, 1);
   const [figures] = parts(html, 'class', 'figures');
   assert.equal(figure(figures, 'cost'), '$1.00');
   // the tokens, 1,800 of 2,000 of them read from the prompt cache

@@ -59,7 +59,7 @@ test('Session screen 300 px wide', async () => {
     },
   });
 
-  for (const chart of ['context', 'tokens', 'cost', 'subagents']) assert.ok(parts(html, 'data-chart', chart).length > 0, `no ${chart} chart`);
+  for (const chart of ['session', 'subagents']) assert.ok(parts(html, 'data-chart', chart).length > 0, `no ${chart} chart`);
   assert.ok(parts(html, 'data-part', 'tools').length > 0);
   assertFits(html);
 });

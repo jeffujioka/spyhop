@@ -80,7 +80,7 @@ test('Own model calls and sub-agents as two layers', async () => {
   const cost = answer.session!.cost!;
   assert.deepEqual(costAt(cost, AT_10 + 30 * MINUTE), { own: 1, sub: 0.5 });
   assert.deepEqual(costAt(cost, AT_10 + 60 * MINUTE), { own: 3, sub: 2 });
-  const [costCard] = parts(html, 'class', 'cost-card');
+  const [costCard] = parts(html, 'class', 'chart session-chart');
   assert.equal(figure(costCard, 'total'), '$5.00');
   assert.equal(figure(costCard, 'perHour'), '$5.00/h');
 });
@@ -134,8 +134,8 @@ test('Sub-agents still being read', async () => {
     assert.doesNotMatch(text(card), /\$2\.00/);
     // the session screen shows the session's own cost the same way
     assert.equal(figureText(html, 'Cost'), 'Cost $1.20 reading 2 of 3 sub-agents');
-    // no figure reads it, though the cost chart's scale, to two steps of $1.00, is labelled $2.00
-    assert.doesNotMatch(text(html.replace(/<span data-label="[^"]*"[^>]*>[^<]*<\/span>/g, '')), /\$2\.00/);
+    // no figure reads it, though the cost bands' scales, to two steps of $1.00, are labelled $2.00
+    assert.doesNotMatch(text(html.replace(/<span [^>]*data-label="[^"]*"[^>]*>[^<]*<\/span>/g, '')), /\$2\.00/);
   } finally {
     if (unread) chmodSync(unread, 0o644);
   }

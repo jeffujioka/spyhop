@@ -101,8 +101,8 @@ call costs the sum of its calls, not opencode's own total. Claude Code logs no p
 of its calls is a Copilot call.
 
 omp's side calls, its `model_usage` entries (a title, a recap, a prediction of the next prompt),
-count in their session's cost and tokens, its cost chart's own layer and the burn rate, as the
-main agent's. They are no model call: not in the model calls, the tokens per model call chart,
+count in their session's cost and tokens, the session chart's own turns line and the burn rate, as the
+main agent's. They are no model call: not in the model calls, the session chart's bars,
 the cold starts or the cache figures. The Models section names them among what used a model, as
 `side calls`.
 
@@ -116,20 +116,32 @@ the screen opens. Figures shows:
 - **Four figures**: the cost, with the share its sub-agents spent; the tokens, with the share
   read from the prompt cache; the model calls, with the tool calls that failed; and how long
   the session has run, with the day it started.
-- **Three charts** over the whole session, each with at most as many points as it has room for
-  (neighbouring model calls summed):
-  - the context after each model call, as a percent of the window coloured by level, with its
-    peak, its compactions and the tokens left before the harness compacts on its own, or in
-    tokens when the window is not known;
-  - the tokens of each model call: read from the cache, written to it, not cached, and the
-    output, with the session's cache hit rate and a note of its cold starts. A cold start is a
-    model call after the first that read nothing from the prompt cache, so it wrote the prompt
-    to the cache again; the note gives how many, the tokens written again and their cost;
-  - the cost over time, of the session's own model calls and side calls and of its sub-agents,
-    with the total and the cost per hour over the session's duration. When part of the total is
-    from Copilot calls, the card splits it into the part `from tokens at GitHub prices` and the
-    rest as the harness logged it; when the harness logged part of the cost without a model
-    call, as opencode can, the card says how much.
+- **The session chart**, one card titled `Context, tokens and cost` over the whole session, with
+  the session's cache hit rate beside the title. Under the title: the context headline (the
+  latest context as a percent of the window, coloured by level, with its peak, its compactions
+  and the tokens left before the harness compacts on its own, or the latest and peak tokens when
+  the window is not known); then the cost total and the cost per hour over the session's
+  duration. When part of the total is from Copilot calls, the card splits it into the part `from
+  tokens at GitHub prices` and the rest as the harness logged it; when the harness logged part of
+  the cost without a model call, as opencode can, the card says how much. Then one plot of up to
+  four bands, one under the other, on one axis of the session's model calls, one bar per call in
+  their order:
+  - **Context**: each bar the prompt tokens of its call, stacked: read from the cache, written to
+    it and not cached. A compaction is a line across this band, before the first bar at or after
+    its time, with its time and its tokens before and after noted under the chart;
+  - **Output**: each bar the output tokens of its call;
+  - **Cost per call**: each bar the cost of its call, drawn only when a call logged a cost;
+  - **Cost so far**: a step line of what the session's own model calls and side calls had spent,
+    and one of what its sub-agents had spent, by each bar, ending at what has been spent to date.
+
+  Under the chart: the time of at most five bars, a line that says what a bar is, the key, and a
+  note of its cold starts. A cold start is a model call after the first that read nothing from the
+  prompt cache, so it wrote the prompt to the cache again; the note gives how many, the tokens
+  written again and their cost. A chart has at most as many bars as it has room for: when a
+  session has more model calls, neighbouring calls are one bar, drawn at their average per call
+  (`each bar averages 4 model calls, in order`), and its box says so. Idle time between calls is not
+  drawn to scale. The cost of a bar one of whose calls logged none is n/a, and its cost bar is
+  not drawn.
 - **Sub-agents**, for a session with any: how many run (not for Claude Code or opencode, which
   do not tell), how many there are and their cost; a row for each running one, with its kind, name,
   task, how long it has run and its cost; and on one time axis a bar for each of the 8 that
@@ -179,34 +191,36 @@ them, then its Trace, with no Figures and Trace switch. It is read from the stor
 
 ### Chart axes
 
-The burn rate chart and the session screen's context, tokens and cost charts each have faint
-lines at zero, one step and two steps of a round scale, the step the smallest of 1, 2 or 5 × 10ⁿ
-whose double reaches the chart's highest value; the values of the lines at one and two steps are
-written inside the chart at its left. A context chart with a window keeps its scale to at least
-100%, and the tokens chart's lines are of its prompt tokens (its output tokens have a scale of
-their own, with no lines). Under the burn rate, context and cost charts are at most five times
-of day at round marks, at the smallest step of 1, 2, 5, 10, 15 or 30 minutes, 1, 2, 3, 6 or 12
-hours, or whole days, that keeps them to five; a span with no such mark gets its first and last
-times. Under the tokens chart, whose bars are spaced per model call, at most five bars are
-marked, the first and every n-th one after it, each with the time of its last call.
+The burn rate chart and each band of the session chart have faint lines at zero, one step and
+two steps of a round scale of their own, the step the smallest of 1, 2 or 5 × 10ⁿ whose double
+reaches the band's highest value; the values of the lines at one and two steps are written inside
+the chart at its left. No two units share a scale. The Context band's scale fits its highest bar,
+in tokens, and with a window gives each line's share of it too (`100k · 10%`); the lines at 75%
+and 90% of the window, with their key, are drawn only when that scale reaches them. The cost
+bands' scales are in dollars, to as many decimals as a step under a cent needs. Under the burn
+rate chart are at most five times of day at round marks, at the smallest step of 1, 2, 5, 10, 15
+or 30 minutes, 1, 2, 3, 6 or 12 hours, or whole days, that keeps them to five; a span with no
+such mark gets its first and last times. Under the session chart, whose bars are spaced per model
+call, at most five bars are marked, the first and every n-th one after it, each with the time of
+its last call.
 
 ### Chart hover
 
-While the pointer is over one of those four charts, a line crosses the chart at the point
-nearest the pointer, with a dot on each layer there, and a box at the top of the chart, in the
-half the line is not in, gives the point's values; the chart's key and headline stay as they
-are, and the line and the box go when the pointer leaves the chart. The burn rate chart's box
-gives the minute, the total cost per hour and each layer's; the context chart's the time, the
-percent when there is a window, the tokens and the compactions since the point before, each
-with its tokens before and after, the newest two and how many more; the tokens chart's the
-call's time, or for a bar of several calls how many and their span (`4 calls between 12:01 and
-12:09`, the first bar's `4 calls up to 12:09`), and the tokens read from the cache, written to
-it, not cached and output; the cost chart's the time, the session's own cost, its sub-agents'
-and their total. A value that cannot be read reads n/a. A box stays within its chart from the
-panel's narrowest, 300 px: the burn rate box cuts a name over 12 characters short with `…`, the
-key keeping it whole.
+While the pointer is over the burn rate chart or the session chart, a line crosses the chart at
+the point nearest the pointer, with a dot on each value there, and a box at the top of the chart,
+in the half the line is not in, gives the point's values; the chart's key and headline stay as
+they are, and the line and the box go when the pointer leaves the chart. The burn rate chart's box
+gives the minute, the total cost per hour and each layer's. The session chart's crosses all its
+bands and gives, for the bar: its time, or for a bar of several calls how many and their span
+(`4 calls between 12:01 and 12:09 · average per call`, the first bar's `4 calls up to 12:09 ·
+average per call`); the context the harness logged after it, with its percent when there is a
+window; the tokens read from the cache, written to it, not cached and output; the cost per call;
+and what the session had spent by then on its own turns and on its sub-agents, and their total. A
+value that cannot be read reads n/a. A box stays within its chart from the panel's narrowest,
+300 px: the burn rate box cuts a name over 12 characters short with `…`, the key keeping it
+whole.
 
-Each of the four charts is one stop of the Tab key, named by its title. A chart that takes the
+Each of the two charts is one stop of the Tab key, named by its title. A chart that takes the
 keyboard's focus shows its line and box on its newest point; Left and Right move them one point,
 Home and End to the first and the last point, and Escape hides them until the next of those
 keys, which moves from the point they were on. They go when the focus leaves the chart.
@@ -667,12 +681,12 @@ the panel closed.
   the 8 MiB a raw answer may hold, else they come raw, so a host without `zstd` sends its files
   uncompressed.
 - **Claude Code and opencode on other hosts are untested.** Their cards there may read `n/a`.
-- **An opencode session's cost chart can end below its cost.** A session in opencode's current
+- **An opencode session's session chart can end below its cost.** A session in opencode's current
   tables shows the total cost opencode keeps for it, which for some sessions is above the sum of
-  the costs its model calls log; the cost chart, the Models section and the burn rate add up
-  those calls, so they end below that total, and the cost card says how much opencode logged
+  the costs its model calls log; the session chart, the Models section and the burn rate add up
+  those calls, so they end below that total, and the session chart card says how much opencode logged
   without a model call, the difference of the two. For such a session the card's burn rate and
-  the cost card's per hour can disagree: the first sums the calls' costs of the last 10 minutes,
+  the session chart card's per hour can disagree: the first sums the calls' costs of the last 10 minutes,
   the second is the total over the session's duration.
 - **An omp sub-agent killed mid-tool reads running.** An omp sub-agent runs while its turn is
   open, as its transcript tells it: its newest message is not an answer that ended the turn,

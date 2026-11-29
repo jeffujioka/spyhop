@@ -114,7 +114,7 @@ test('Cost card of a session with a Copilot call', async () => {
 
   const { html } = await screenOf([copilotCall, anthropicCall]);
 
-  const [costCard] = parts(html, 'class', 'cost-card');
+  const [costCard] = parts(html, 'class', 'chart session-chart');
   assert.equal(figure(costCard, 'total'), '$0.65');
   assert.match(text(costCard), /\$0\.25 from tokens at GitHub prices/);
   assert.match(text(costCard), /\$0\.40 as omp logged it/);
@@ -137,7 +137,7 @@ test('a sub-agent Copilot call is in the part from GitHub prices', async () => {
     },
   });
 
-  const [costCard] = parts(html, 'class', 'cost-card');
+  const [costCard] = parts(html, 'class', 'chart session-chart');
   assert.equal(figure(costCard, 'total'), '$0.25');
   assert.match(text(costCard), /\$0\.25 from tokens at GitHub prices/);
   assert.doesNotMatch(text(costCard), /logged/);

@@ -117,7 +117,7 @@ test('Open session screen refreshes', async () => {
   });
   await open(opened, 'Fix the login bug');
   assert.equal(figure(opened.html(), 'cost'), '$0.10');
-  assert.equal(parts(parts(opened.html(), 'data-chart', 'tokens')[0], 'data-bar').length, 4);
+  assert.equal(parts(parts(opened.html(), 'data-chart', 'session')[0], 'data-bar').length, 4);
 
   // the file is written again with the four calls as they were, then the fifth: an append
   write(home, [...calls, call(4, 0.15)]);
@@ -125,7 +125,7 @@ test('Open session screen refreshes', async () => {
 
   await until(() => figure(opened.html(), 'cost') === '$0.25');
   assert.equal(screenOf(opened.html()), 'session');
-  assert.equal(parts(parts(opened.html(), 'data-chart', 'tokens')[0], 'data-bar').length, 5);
+  assert.equal(parts(parts(opened.html(), 'data-chart', 'session')[0], 'data-bar').length, 5);
 });
 
 // The page keeps its scroll position only across drawings of one screen (src/panel.ts): the

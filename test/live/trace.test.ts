@@ -79,7 +79,7 @@ test('Switch to the Trace', async () => {
 
   assert.deepEqual(pressed(opened.html()), ['Figures']);
   assert.equal(parts(opened.html(), 'class', 'figures').length, 1);
-  assert.equal(parts(opened.html(), 'data-chart', 'context').length, 1);
+  assert.equal(parts(opened.html(), 'data-chart', 'session').length, 1);
   assert.equal(parts(opened.html(), 'data-lane').length, 0);
 });
 

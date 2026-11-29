@@ -1,6 +1,5 @@
-// The crosshair and box of the live panel's four charts on hover: the burn rate chart on the
-// fleet screen, and the context, tokens and cost charts on the session screen of the card FIX,
-// opened by a click. The page runs in headless Chrome on the stand-in for Orca
+// The crosshair and box of the live panel's two charts on hover: the burn rate chart on the
+// fleet screen, and the session chart on the session screen of the card FIX, opened by a click. The page runs in headless Chrome on the stand-in for Orca
 // (test/page/helpers/), whose worker answers the fleet and the session a test sets
 // (test/page/helpers/answers.ts). A test rests the pointer over a point at the x its chart draws
 // it at, and reads what the chart then shows: the crosshairs, the dots and the boxes that are
@@ -9,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { MINUTE_MS } from '../../src/core/series.js';
-import type { SessionView } from '../../src/protocol.ts';
+import type { Point, SessionView } from '../../src/protocol.ts';
 import { answersOf, card, FIX } from './helpers/answers.ts';
 import { at, burnLayersTo, call, crosshairAt, hoverTime, sessionWith, shownOnce } from './helpers/charts.ts';
 import { openPanel } from './helpers/page.ts';
@@ -99,118 +98,97 @@ test('Pointer leaves the chart', async () => {
   assert.deepEqual(await shownOnce(page, 'burn', ({ crosshairs, boxes }) => crosshairs.length + boxes.length === 0), { crosshairs: [], xs: [], dots: 0, boxes: [] });
 });
 
-test('Box of the context chart', async () => {
-  const context: SessionView['context'] = {
-    window: 1_000_000,
-    latest: 221_000,
-    peak: 880_000,
-    tokensLeft: 'n/a',
-    compactions: 1,
-    points: [
-      { t: at('12:30'), v: 880_000 },
-      { t: at('12:45'), v: 221_000 },
-    ],
-    marks: [{ t: at('12:40'), before: 880_000, after: 221_000 }],
-  };
-  const page = await sessionWith({ context }, 'context');
-
-  await hoverTime(page, 'context', at('12:45'));
-
-  const { boxes } = await crosshairAt(page, 'context', at('12:45'));
-  assert.deepEqual(
-    boxes.map(({ lines }) => lines),
-    [['12:45', '22% · 221,000 tokens', 'compacted 12:40 880,000 → 221,000']],
-  );
-});
-
-test('Context box of many compactions', async () => {
-  // four compactions between the points of 12:00 and 12:30: the box gives the two newest
-  const compactions = ['12:05', '12:10', '12:15', '12:20'];
-  const context: SessionView['context'] = {
-    window: 1_000_000,
-    latest: 221_000,
-    peak: 880_000,
-    tokensLeft: 'n/a',
-    compactions: compactions.length,
-    points: [
-      { t: at('12:00'), v: 880_000 },
-      { t: at('12:30'), v: 221_000 },
-    ],
-    marks: compactions.map((clock) => ({ t: at(clock), before: 880_000, after: 221_000 })),
-  };
-  const page = await sessionWith({ context }, 'context');
-
-  for (const width of WIDTHS) {
-    await page.setViewportSize({ width, height: 800 });
-    await hoverTime(page, 'context', at('12:30'));
-
-    const { boxes } = await crosshairAt(page, 'context', at('12:30'));
-    assert.deepEqual(
-      boxes.map(({ lines }) => lines),
-      [['12:30', '22% · 221,000 tokens', 'compacted 12:15 880,000 → 221,000', 'compacted 12:20 880,000 → 221,000', '+2 more compactions']],
-    );
-    assert.ok(boxes[0].bottom <= boxes[0].plot, `at ${width} px the box ends ${boxes[0].bottom} px down a plot ${boxes[0].plot} px high`);
-  }
-
-  // three of them: the box gives the two newest and one more
-  const three = await sessionWith({ context: { ...context, compactions: 3, marks: context.marks.slice(1) } }, 'context');
-  await hoverTime(three, 'context', at('12:30'));
-  const { boxes } = await crosshairAt(three, 'context', at('12:30'));
-  assert.deepEqual(
-    boxes.map(({ lines }) => lines.at(-1)),
-    ['+1 more compaction'],
-  );
-});
+// A model call of the session chart at `t`, with its tokens, its cost and the context after it.
+const callOf = (t: number, read: number, write: number, uncached: number, output: number, cost: number | null, context: number | null): Point => ({ ...call(t, read, write, uncached, output), cost, context });
 
 test('Box of one model call', async () => {
-  const points = [call(at('10:00'), 0, 40_000, 10_000, 300), call(at('10:05'), 40_000, 10_000, 0, 500), call(at('10:10'), 50_000, 0, 0, 200)];
-  const page = await sessionWith({ tokens: { points, hitRate: 'n/a', cold: null } }, 'tokens');
-
-  await hoverOver(page, 'tokens', '[data-bar]', 1);
-
-  const { boxes } = await crosshairAt(page, 'tokens', at('10:05'));
-  assert.deepEqual(
-    boxes.map(({ lines }) => lines),
-    [['10:05', 'read from cache 40,000', 'written to cache 10,000', 'not cached 0', 'output 500']],
-  );
-});
-
-test('Box of the cost chart', async () => {
+  const points = [
+    callOf(at('10:00'), 0, 40_000, 10_000, 300, 0.1, 50_000),
+    callOf(at('10:05'), 40_000, 10_000, 0, 500, 0.2, 50_500),
+    callOf(at('10:10'), 50_000, 0, 0, 200, 0.3, 50_000),
+  ];
+  const context: SessionView['context'] = { window: 1_000_000, latest: 50_000, peak: 50_500, tokensLeft: 'n/a', compactions: 0, points: points.map(({ t, context: v }) => ({ t, v: v! })), marks: [] };
   const cost: SessionView['cost'] = {
     harness: 'omp',
-    total: 4.5,
+    total: 0.6,
     perHour: 'n/a',
     own: [
-      { t: at('10:00'), v: 1 },
-      { t: at('11:00'), v: 3 },
+      { t: at('10:00'), v: 0.1 },
+      { t: at('10:05'), v: 0.3 },
+      { t: at('10:10'), v: 0.6 },
     ],
     noCall: null,
-    sub: [
-      { t: at('10:20'), v: 0.5 },
-      { t: at('10:40'), v: 2 },
-    ],
+    sub: [],
   };
-  const page = await sessionWith({ cost }, 'cost');
+  const page = await sessionWith({ context, cost, tokens: { points, hitRate: 'n/a', cold: null } }, 'session');
 
-  await hoverTime(page, 'cost', at('10:40'));
+  await hoverOver(page, 'session', '[data-bar]', 1);
 
-  const { boxes } = await crosshairAt(page, 'cost', at('10:40'));
+  const { crosshairs, dots, boxes } = await crosshairAt(page, 'session', at('10:05'));
+  assert.deepEqual(crosshairs, [at('10:05')]);
+  // a dot on each kind of token, on the output, on the cost of the call and on the own turns' line
+  assert.equal(dots, 6);
   assert.deepEqual(
     boxes.map(({ lines }) => lines),
-    [['10:40', 'own $1.00', 'sub-agents $2.00', 'total $3.00']],
+    [
+      [
+        '10:05',
+        'context 5% · 50,500 tokens',
+        'read from cache 40,000',
+        'written to cache 10,000',
+        'not cached 0',
+        'output 500',
+        'cost per call $0.20',
+        'own turns so far $0.30',
+        'sub-agents so far $0.00',
+        'total so far $0.30',
+      ],
+    ],
   );
 });
 
 test('Box of grouped model calls', async () => {
   // 400 calls a minute apart from 10:00, in the session chart's 120 bars of room: 100 bars of 4
   const points = Array.from({ length: 400 }, (_, i) => call(at('10:00') + i * MINUTE_MS, 1000, 0, 0, 10));
-  const page = await sessionWith({ tokens: { points, hitRate: 'n/a', cold: null } }, 'tokens');
+  const page = await sessionWith({ tokens: { points, hitRate: 'n/a', cold: null } }, 'session');
 
-  await hoverOver(page, 'tokens', '[data-bar]', 1);
+  await hoverOver(page, 'session', '[data-bar]', 1);
 
-  const { boxes } = await crosshairAt(page, 'tokens', at('10:07'));
+  const { boxes } = await crosshairAt(page, 'session', at('10:07'));
   assert.deepEqual(
     boxes.map(({ lines }) => lines),
-    [['4 calls between 10:03 and 10:07', 'read from cache 4,000', 'written to cache 0', 'not cached 0', 'output 40']],
+    [
+      [
+        '4 calls between 10:03 and 10:07 · average per call',
+        'context n/a',
+        'read from cache 1,000',
+        'written to cache 0',
+        'not cached 0',
+        'output 10',
+        'cost per call n/a',
+        'own turns so far n/a',
+        'sub-agents so far n/a',
+        'total so far n/a',
+      ],
+    ],
   );
+});
+
+test('Session box within its plot', async () => {
+  const points = Array.from({ length: 6 }, (_, i) => callOf(at('10:00') + i * MINUTE_MS * 5, 40_000, 10_000, 1000, 500, 0.2, 51_000));
+  const own = points.map(({ t }, i) => ({ t, v: 0.2 * (i + 1) }));
+  const cost: SessionView['cost'] = { harness: 'omp', total: 1.2, perHour: 'n/a', own, noCall: null, sub: own.map(({ t, v }) => ({ t, v: v / 2 })) };
+  const page = await sessionWith({ cost, tokens: { points, hitRate: 'n/a', cold: null } }, 'session');
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const bar of [0, 5]) {
+      await hoverTime(page, 'session', points[bar].t);
+
+      const { boxes } = await crosshairAt(page, 'session', points[bar].t);
+      assert.equal(boxes.length, 1);
+      assert.equal(boxes[0].half, bar === 0 ? 'right' : 'left');
+      assert.ok(boxes[0].bottom <= boxes[0].plot, `at ${width} px the box ends ${boxes[0].bottom} px down a plot ${boxes[0].plot} px high`);
+    }
+  }
 });
