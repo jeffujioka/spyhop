@@ -111,6 +111,35 @@ test('Compaction after the last bar', async () => {
   assert.equal(Number(attr(marks[0], 'x1')), 360);
 });
 
+test('Box gives the input tokens', async () => {
+  const session = await ompView({
+    calls: [
+      { at: at('10:00'), read: 40_000, write: 10_000, uncached: 500, output: 10, context: 50_500 },
+      { at: at('10:01'), read: 41_000, write: 0, uncached: 500, output: 10, context: 41_500 },
+    ],
+  });
+
+  const chart = sessionChart(session);
+  // the prompt tokens in all, the three kinds of them under it
+  assert.match(boxText(chart, 0), /^10:00 context 5% · 50,500 tokens input tokens 50,500 read from cache 40,000 written to cache 10,000 not cached 500 output 10 /);
+  assert.match(boxText(chart, 1), /input tokens 41,500 read from cache 41,000/);
+});
+
+test('Boxes in a readout under the chart', async () => {
+  const session = await ompView({ calls: [0, 1, 2].map((i) => ({ at: at(`10:0${i}`), uncached: 1000, output: 10, cost: 0.1 })) });
+
+  const chart = sessionChart(session);
+  const [plot] = parts(chart, 'data-part', 'plot');
+  const [readout] = parts(chart, 'data-part', 'readout');
+  assert.equal(parts(plot, 'data-box').length, 0);
+  assert.equal(parts(readout, 'data-box').length, 3);
+  // under the times and what a bar is, over the key
+  const places = ['data-part="times"', 'data-part="bar-note"', 'data-part="readout"', 'class="row key muted"'].map((mark) => chart.indexOf(mark));
+  assert.deepEqual(places, [...places].sort((a, b) => a - b));
+  assert.ok(places.every((place) => place >= 0));
+  assert.match(text(parts(readout, 'data-part', 'readout-hint')[0]), /^Point at a bar/);
+});
+
 test('Bar without a logged context', async () => {
   const session = await ompView({
     calls: [

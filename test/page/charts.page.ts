@@ -134,6 +134,7 @@ test('Box of one model call', async () => {
       [
         '10:05',
         'context 5% · 50,500 tokens',
+        'input tokens 50,000',
         'read from cache 40,000',
         'written to cache 10,000',
         'not cached 0',
@@ -161,6 +162,7 @@ test('Box of grouped model calls', async () => {
       [
         '4 calls between 10:03 and 10:07 · average per call',
         'context n/a',
+        'input tokens 1,000',
         'read from cache 1,000',
         'written to cache 0',
         'not cached 0',
@@ -174,7 +176,7 @@ test('Box of grouped model calls', async () => {
   );
 });
 
-test('Session box within its plot', async () => {
+test('Session readout under its chart', async () => {
   const points = Array.from({ length: 6 }, (_, i) => callOf(at('10:00') + i * MINUTE_MS * 5, 40_000, 10_000, 1000, 500, 0.2, 51_000));
   const own = points.map(({ t }, i) => ({ t, v: 0.2 * (i + 1) }));
   const cost: SessionView['cost'] = { harness: 'omp', total: 1.2, perHour: 'n/a', own, noCall: null, sub: own.map(({ t, v }) => ({ t, v: v / 2 })) };
@@ -182,13 +184,18 @@ test('Session box within its plot', async () => {
 
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 800 });
+    const card = page.locator('.session-chart');
+    const rest = (await card.boundingBox())!.height;
     for (const bar of [0, 5]) {
       await hoverTime(page, 'session', points[bar].t);
 
       const { boxes } = await crosshairAt(page, 'session', points[bar].t);
       assert.equal(boxes.length, 1);
-      assert.equal(boxes[0].half, bar === 0 ? 'right' : 'left');
-      assert.ok(boxes[0].bottom <= boxes[0].plot, `at ${width} px the box ends ${boxes[0].bottom} px down a plot ${boxes[0].plot} px high`);
+      // fixed under the plot, wholly in the card, and the card does not move
+      assert.ok(boxes[0].top >= boxes[0].plot, `at ${width} px the box starts ${boxes[0].top} px down a plot ${boxes[0].plot} px high`);
+      const [box, area] = await page.evaluate(() => [document.querySelector('[data-box][data-on]')!.getBoundingClientRect().toJSON(), document.querySelector('.session-chart')!.getBoundingClientRect().toJSON()]);
+      assert.ok(box.left >= area.left && box.right <= area.right && box.bottom <= area.bottom, `at ${width} px the box is out of its card`);
+      assert.ok(Math.abs((await card.boundingBox())!.height - rest) < 1, `at ${width} px the card moved when the box showed`);
     }
   }
 });
@@ -205,6 +212,6 @@ test('Session box within its plot with no cost band', async () => {
 
     const { boxes } = await crosshairAt(page, 'session', at('10:07'));
     assert.equal(boxes.length, 1);
-    assert.ok(boxes[0].bottom <= boxes[0].plot, `at ${width} px the box ends ${boxes[0].bottom} px down a plot ${boxes[0].plot} px high`);
+    assert.ok(boxes[0].top >= boxes[0].plot, `at ${width} px the box starts ${boxes[0].top} px down a plot ${boxes[0].plot} px high`);
   }
 });
