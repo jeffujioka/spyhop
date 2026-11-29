@@ -42,10 +42,9 @@ test('fleet to a session screen and back', async () => {
   await open(opened, 'Fix the login bug');
 
   const html = opened.html();
-  const [context] = parts(html, 'data-chart', 'context');
-  assert.equal(parts(context, 'data-v').length, 5);
-  assert.equal(parts(context, 'data-mark').length, 1);
-  assert.equal(parts(parts(html, 'data-chart', 'tokens')[0], 'data-bar').length, 5);
+  const [chart] = parts(html, 'data-chart', 'session');
+  assert.equal(parts(chart, 'data-bar').length, 5);
+  assert.equal(parts(chart, 'data-mark').length, 1);
   assert.match(text(parts(parts(html, 'data-part', 'tools')[0], 'class', 'row head')[0]), /^Tools 3 tool calls/);
   assert.equal(parts(parts(html, 'data-part', 'models')[0], 'class', 'row item').length, 1);
   assert.equal(parts(html, 'data-part', 'session').length, 1);
@@ -53,7 +52,7 @@ test('fleet to a session screen and back', async () => {
   // one more model call, then the refresh's 2 s
   write([...calls, call(5, 500_000, 0.2)]);
   mock.timers.tick(REFRESH_INTERVAL_MS);
-  await until(() => parts(parts(opened.html(), 'data-chart', 'tokens')[0] ?? '', 'data-bar').length === 6);
+  await until(() => parts(parts(opened.html(), 'data-chart', 'session')[0] ?? '', 'data-bar').length === 6);
   assert.equal(attr(opened.html(), 'data-screen'), 'session');
 
   opened.live.press('back');
@@ -149,11 +148,10 @@ test('an opencode session end to end', async () => {
   assert.equal(attr(opened.html(), 'data-screen'), 'session');
   await until(() => parts(opened.html(), 'data-part', 'loading').length === 0);
 
-  // the session screen: the context and tokens charts of the four calls, the tools section, the
+  // the session screen: the session chart of the four calls, the tools section, the
   // Sub-agents section with the child session, and the models section
   const html = opened.html();
-  assert.equal(parts(parts(html, 'data-chart', 'context')[0], 'data-v').length, 4);
-  assert.equal(parts(parts(html, 'data-chart', 'tokens')[0], 'data-bar').length, 4);
+  assert.equal(parts(parts(html, 'data-chart', 'session')[0], 'data-bar').length, 4);
   assert.equal(text(parts(parts(html, 'data-part', 'tools')[0], 'class', 'row head')[0]), 'Tools 1 tool call');
   const [section] = parts(html, 'data-part', 'subagents');
   assert.deepEqual(

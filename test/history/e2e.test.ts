@@ -68,7 +68,7 @@ test('costs end to end', async () => {
 
   // the session screen's cost card: the part from GitHub prices and the part omp logged
   await open(opened, 'Fix the login bug');
-  const [costCard] = parts(opened.html(), 'class', 'cost-card');
+  const [costCard] = parts(opened.html(), 'class', 'chart session-chart');
   assert.equal(figure(costCard, 'total'), '$0.67');
   assert.match(text(costCard), /\$0\.25 from tokens at GitHub prices/);
   assert.match(text(costCard), /\$0\.42 as omp logged it/);

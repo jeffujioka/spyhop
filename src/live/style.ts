@@ -67,13 +67,13 @@ svg { display: block; }
 .chips { margin-top: 8px; gap: 5px; }
 [data-chip] { font-size: 10.5px; padding: 1px 8px; border: 1px solid var(--orca-border); border-radius: 999px; }
 [data-chip="warning"] { color: var(--lvl); border-color: var(--lvl); }
-.chart, .box, .cost-card, .figures {
+.chart, .box, .figures {
   margin-top: 8px; padding: 10px 12px; min-width: 0; background: var(--orca-card); color: var(--orca-card-foreground);
   border: 1px solid var(--orca-border); border-radius: var(--orca-radius);
 }
 .headline { align-items: baseline; margin: 4px 0 2px; }
 .hero { font-size: 22px; font-weight: 650; }
-.headline .muted, .axis, .times, .marks, .key, [data-part="cold-note"] { font-size: 11px; }
+.headline .muted, .axis, .times, .marks, .key, [data-part="cold-note"], [data-part="bar-note"] { font-size: 11px; }
 /* A chart's plot holds its SVG and the values of its scale's lines, laid over it at its left,
    each under its line; the times under it are each at the x of its point. */
 .plot { position: relative; margin-top: 4px; }
@@ -83,26 +83,23 @@ svg { display: block; }
 }
 .times { position: relative; height: 1.4em; margin-top: 2px; }
 .times > [data-time] { position: absolute; top: 0; width: max-content; }
-[data-chart="context"], [data-chart="tokens"] { height: 120px; }
-[data-chart="cost"] { height: 100px; }
 [data-chart="burn"] { height: 80px; }
 [data-chart] path, [data-chart] line, [data-chart] polyline { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; }
-[data-chart="context"] path { stroke: var(--lvl); stroke-width: 2; }
-[data-chart="context"].plain path { stroke: var(--spy-s1); }
 [data-ref] { stroke-width: 1; stroke-dasharray: 3 3; }
 [data-ref="0.75"] { stroke: var(--spy-hot); }
 [data-ref="0.9"] { stroke: var(--spy-critical); }
 [data-mark] { stroke: var(--orca-muted-foreground); stroke-width: 1; stroke-dasharray: 2 2; }
 [data-scale] { stroke: var(--orca-muted-foreground); stroke-width: 1; opacity: .25; }
-/* the kinds of tokens, and the costs of a session's own model calls and of its sub-agents */
+/* the kinds of tokens, the cost of a model call, and the costs of a session's own model calls and of its sub-agents */
 .k-read { --k: var(--spy-s4); }
 .k-write { --k: var(--spy-s3); }
 .k-uncached { --k: var(--spy-s1); }
 .k-output { --k: var(--spy-s2); }
+.k-cost { --k: var(--spy-s5); }
 [data-layer="own"], .k-own { --k: var(--spy-s1); }
-[data-layer="sub"], .k-sub { --k: var(--spy-s2); }
+[data-layer="sub"], .k-sub { --k: var(--spy-s6); }
 [data-bar] rect { fill: var(--k); }
-polyline[data-output], [data-layer] path { stroke: var(--k); stroke-width: 1.5; }
+[data-layer] path { stroke: var(--k); stroke-width: 1.5; }
 [data-layer] path[data-v] { stroke-width: 4; }
 /* the burn rate chart's sessions, by their place, and the others; its layers are filled areas */
 .k-s1 { --k: var(--spy-s1); }
@@ -144,14 +141,20 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
 .figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
 .figure { min-width: 0; font-size: 10.5px; }
 .figure > .num { display: block; margin: 2px 0; font-size: 17px; font-weight: 650; }
-/* The cost card holds the cost chart's card and the total: the chart's own box gives way to the
-   cost card's, and the total goes under the chart's title, before its chart. */
-.cost-card { display: flex; flex-direction: column; }
-.cost-card > .chart { display: contents; }
-.cost-card > .chart > * { order: 2; }
-.cost-card > .chart > :first-child { order: 0; }
-.cost-card > .headline { order: 1; }
-.cost-card > .headline > .num { font-size: 22px; font-weight: 650; }
+/* The session chart's card: its plot keeps a left gutter for the values of its scales, which the
+   times under it keep too; a band's name stands at the top left of its plot, and the share of the
+   window in a label of the Context band goes under its tokens. */
+.session-chart .plot { padding-left: 34px; }
+.session-chart .times { margin-left: 34px; }
+.session-chart .plot > [data-label] { left: 0; width: 32px; text-align: right; }
+.session-chart .share { display: block; }
+.session-chart .sep { display: none; }
+.plot > [data-band-name] {
+  position: absolute; left: 36px; font-size: 10px; font-weight: 600; line-height: 14px;
+  color: var(--orca-muted-foreground); pointer-events: none;
+}
+[data-part="bar-note"] { margin-top: 2px; }
+.cost-block > .headline > .num { font-size: 22px; font-weight: 650; }
 .box .head { margin-bottom: 4px; }
 .box .head .muted { font-size: 11px; }
 /* a list of model names, long ones: the name above its figures, each row a name line and a figures line */
