@@ -155,6 +155,16 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
 }
 [data-part="bar-note"] { margin-top: 2px; }
 .cost-block > .headline > .num { font-size: 22px; font-weight: 650; }
+/* The session chart's box is its readout, fixed under the chart, in two columns of values: the
+   time across the top, then the values in pairs. The boxes of all its bars lie one over another
+   in one cell, hidden but for the one shown, so the readout is as high as the highest of them
+   and the card does not move when the pointer comes and goes. */
+.readout { position: relative; display: grid; margin-top: 6px; font-size: 11.5px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius); }
+.readout > [data-box] { grid-area: 1 / 1; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 2px 12px; padding: 6px 8px; visibility: hidden; }
+.readout > [data-box][data-on] { visibility: visible; }
+.readout > [data-box] > :first-child { grid-column: 1 / -1; margin-bottom: 2px; font-weight: 600; }
+.readout:has([data-box][data-on]) > [data-part="readout-hint"] { display: none; }
+[data-part="readout-hint"] { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 8px; text-align: center; }
 .box .head { margin-bottom: 4px; }
 .box .head .muted { font-size: 11px; }
 /* a list of model names, long ones: the name above its figures, each row a name line and a figures line */

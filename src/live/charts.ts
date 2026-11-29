@@ -402,6 +402,7 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
         head: bar.n > 1 ? `${bar.n} calls ${i === 0 ? 'up to' : `between ${formatClock(bars[i - 1].t)} and`} ${formatClock(bar.t)} · average per call` : formatClock(bar.t),
         rows: [
           ['context', contextText(bar.context)],
+          ['input tokens', formatCount(bar.read + bar.write + bar.uncached)],
           ...TOKEN_KINDS.map(([field, name]): Row => [name, formatCount(bar[field]), `k-${field}`]),
           ['cost per call', bar.cost === null ? 'n/a' : formatCost(bar.cost), 'k-cost'],
           ['own turns so far', formatCost(own), 'k-own'],
@@ -426,10 +427,12 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
     `<span class="muted">cache hit ${num('hitRate', formatPercent(tokens.hitRate))}</span>`,
     `${context ? `<div class="row headline">${contextHeadline(context)}</div>` : ''}${costBlock}` +
       // the faint lines over the bars, so that a bar does not hide them
-      plot(SESSION_TITLE, `${svgOf('session', height, ` height="${height}"`)}${groups}${scales.map(({ lines: faint }) => faint).join('')}${refs}${compactions}${lines}${hover.crosses}</svg>`, scales.map(({ labels }) => labels).join('') + names + hover.boxes) +
+      plot(SESSION_TITLE, `${svgOf('session', height, ` height="${height}"`)}${groups}${scales.map(({ lines: faint }) => faint).join('')}${refs}${compactions}${lines}${hover.crosses}</svg>`, scales.map(({ labels }) => labels).join('') + names) +
       // the first bar and every n-th one after it, at most five, each with the time of its last call
       timesRow(bars.flatMap(({ t }, i) => (i % Math.ceil(count / 5) === 0 ? [{ t, x: middle(i) }] : []))) +
       `<div data-part="bar-note" class="muted">${first > 1 ? `each bar averages ${first} model calls, in order` : 'one bar per model call, in order'}</div>` +
+      // the box of the bar the crosshair is on, fixed here under the chart, with a hint while none is
+      `<div data-part="readout" class="readout">${hover.boxes}<div data-part="readout-hint" class="muted">Point at a bar, or focus the chart and use ← and →, to read its values.</div></div>` +
       `<div class="row key muted">${[...kinds, ...spent, ...refKeys].join('')}</div>${notes ? `<div class="row marks muted">${notes}</div>` : ''}${coldNote}`,
     ' session-chart',
   );

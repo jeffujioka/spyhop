@@ -207,18 +207,20 @@ its last call.
 ### Chart hover
 
 While the pointer is over the burn rate chart or the session chart, a line crosses the chart at
-the point nearest the pointer, with a dot on each value there, and a box at the top of the chart,
-in the half the line is not in, gives the point's values; the chart's key and headline stay as
-they are, and the line and the box go when the pointer leaves the chart. The burn rate chart's box
-gives the minute, the total cost per hour and each layer's. The session chart's crosses all its
-bands and gives, for the bar: its time, or for a bar of several calls how many and their span
-(`4 calls between 12:01 and 12:09 · average per call`, the first bar's `4 calls up to 12:09 ·
-average per call`); the context the harness logged after it, with its percent when there is a
-window; the tokens read from the cache, written to it, not cached and output; the cost per call;
-and what the session had spent by then on its own turns and on its sub-agents, and their total. A
-value that cannot be read reads n/a. A box stays within its chart from the panel's narrowest,
-300 px: the burn rate box cuts a name over 12 characters short with `…`, the key keeping it
-whole.
+the point nearest the pointer, with a dot on each value there, and the point's values are
+given; the chart's key and headline stay as they are, and the line and the values go when the
+pointer leaves the chart. The burn rate chart's box, at the top of the chart in the half the line
+is not in, gives the minute, the total cost per hour and each layer's. The session chart's line
+crosses all its bands, and its values are in a readout fixed under the chart, in two columns, which
+keeps its height so that the card does not move; until a bar is picked it says how to pick one. It
+gives, for the bar: its time, or for a bar of several calls how many and their span (`4 calls
+between 12:01 and 12:09 · average per call`, the first bar's `4 calls up to 12:09 · average per
+call`); the context the harness logged after it, with its percent when there is a window; the input
+tokens in all, and the tokens read from the cache, written to it and not cached that make them up;
+the output tokens; the cost per call; and what the session had spent by then on its own turns
+and on its sub-agents, and their total. A value that cannot be read reads n/a. At the panel's
+narrowest, 300 px, the burn rate box stays within its chart and cuts a name over 12 characters
+short with `…`, the key keeping it whole.
 
 Each of the two charts is one stop of the Tab key, named by its title. A chart that takes the
 keyboard's focus shows its line and box on its newest point; Left and Right move them one point,

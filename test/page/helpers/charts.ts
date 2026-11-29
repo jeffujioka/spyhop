@@ -72,12 +72,14 @@ export function shown(page: Page, chart: string): Promise<Shown> {
   return page.evaluate((name) => {
     const svg = document.querySelector(`svg[data-chart="${name}"]`)!;
     const plot = svg.parentElement!;
+    // the session chart's boxes are in its readout under the plot, those of the others in the plot
+    const holder = svg.closest('.session-chart') ?? plot;
     const area = plot.getBoundingClientRect();
     const middle = area.left + area.width / 2;
-    // shown when neither it nor what holds it is `display: none`; Chrome's checkVisibility()
-    // reads an SVG element in a hidden group as visible
+    // shown when neither it nor what holds it is `display: none` or `visibility: hidden`;
+    // Chrome's checkVisibility() reads an SVG element in a hidden group as visible
     const visible = (element: Element) => {
-      for (let at: Element | null = element; at; at = at.parentElement) if (getComputedStyle(at).display === 'none') return false;
+      for (let at: Element | null = element; at; at = at.parentElement) if (getComputedStyle(at).display === 'none' || getComputedStyle(at).visibility === 'hidden') return false;
       return true;
     };
     const crosses = [...svg.querySelectorAll('[data-cross]')].filter(visible);
@@ -85,7 +87,7 @@ export function shown(page: Page, chart: string): Promise<Shown> {
       crosshairs: crosses.map((cross) => Number(cross.getAttribute('data-t'))),
       xs: crosses.map((cross) => Number(cross.getAttribute('data-x'))),
       dots: [...svg.querySelectorAll('[data-dot]')].filter(visible).length,
-      boxes: [...plot.querySelectorAll('[data-box]')].filter(visible).map((box) => {
+      boxes: [...holder.querySelectorAll('[data-box]')].filter(visible).map((box) => {
         const { left, right, top, bottom } = box.getBoundingClientRect();
         return {
           lines: [...box.children].map((line) => line.textContent),

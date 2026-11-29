@@ -35,7 +35,7 @@ function showCrosshair(next: typeof crosshair) {
   const svg = next ? document.querySelector<SVGSVGElement>(`svg[data-chart="${next.chart}"]`) : null;
   const cross = svg ? crossesOf(svg).find((found) => Number(found.getAttribute('data-t')) >= next!.t) : undefined;
   const t = cross?.getAttribute('data-t');
-  const box = t ? svg!.parentElement?.querySelector(`[data-box][data-t="${t}"]`) : null;
+  const box = t ? (svg!.parentElement?.querySelector(`[data-box][data-t="${t}"]`) ?? svg!.closest('.session-chart')?.querySelector(`[data-box][data-t="${t}"]`)) : null;
   crosshair = cross && box ? { ...next!, t: Number(t) } : null;
   if (!cross || !box || next!.hidden) return;
   cross.setAttribute('data-on', '');
