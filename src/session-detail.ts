@@ -3,7 +3,7 @@
 // section, from the stats and the series its provider kept over the whole session file and over
 // each sub-agent transcript. A figure that cannot be read is n/a; a card that links to no session,
 // or whose file was not read whole, has no chart. The cost and tokens hold the sub-agents' once
-// every sub-agent transcript is read (`sumsOf`), and so do the cost chart's sub-agents layer, the
+// every sub-agent transcript is read (`sumsOf`), and so do the session chart's sub-agents line, the
 // cache share and the models; the model calls and the tools are the session's own.
 // Pure: no Orca import, no I/O.
 

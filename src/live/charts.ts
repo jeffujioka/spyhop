@@ -36,7 +36,7 @@ import type { BurnCard, Num, Point, RangePoint, SessionView, SpendChart, SubAgen
 import { esc, kindOf, num } from './html.ts';
 import { levelOf } from './levels.ts';
 
-// Width of every chart's viewBox, and the heights of the spark line's and the session charts'.
+// Width of every chart's viewBox, and the heights of the spark line, the burn rate and range charts and the bars.
 const WIDTH = 360;
 const SPARK_HEIGHT = 40;
 const BURN_HEIGHT = 80;
@@ -54,7 +54,6 @@ const PAD = 4;
 const BOX_NAME = 12;
 
 type Context = NonNullable<SessionView['context']>;
-type Tokens = NonNullable<SessionView['tokens']>;
 type Cost = NonNullable<SessionView['cost']>;
 type Value = { t: number; v: number };
 
@@ -222,7 +221,7 @@ export function contextBar(percent: number, compactAt: Num): string {
   );
 }
 
-// The headline of the context chart: with a window, the latest percent in the colour of its
+// The headline of the session chart's context: with a window, the latest percent in the colour of its
 // level, then the peak percent, the compactions and the tokens left before the harness compacts
 // on its own; without one, the latest tokens and the peak.
 function contextHeadline({ window, latest, peak, compactions, tokensLeft }: Context) {
@@ -236,7 +235,7 @@ function contextHeadline({ window, latest, peak, compactions, tokensLeft }: Cont
 }
 
 // The kinds of tokens of a model call, by their field of the call, whose class is `k-` and the
-// field, and their names, in the order the tokens chart stacks them, the output last.
+// field, and their names, in the order the session chart stacks them, the output last.
 const TOKEN_KINDS = [
   ['read', 'read from cache'],
   ['write', 'written to cache'],
@@ -298,13 +297,13 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
   const window = context?.window;
   const shares = typeof window === 'number';
 
-  // what the session had spent on its own turns or its sub-agents by the bar `i`: n/a when that
+  // what the session had spent on its own turns or its sub-agents by each bar: n/a when that
   // series cannot be read, and at the last bar the end of the series
-  const spentBy = (name: 'own' | 'sub', i: number): Num => {
+  const spentBy = (name: 'own' | 'sub'): Num[] => {
     const series = cost?.[name] ?? 'n/a';
-    if (series === 'n/a') return series;
-    return i === count - 1 ? (series.at(-1)?.v ?? 0) : costAt(cost!, bars[i].t)[name];
+    return bars.map((bar, i) => (series === 'n/a' ? series : i === count - 1 ? (series.at(-1)?.v ?? 0) : costAt(cost!, bar.t)[name]));
   };
+  const spentOf = { own: spentBy('own'), sub: spentBy('sub') };
   const layers = (['own', 'sub'] as const).filter((name) => {
     const series = cost?.[name];
     return series !== undefined && series !== 'n/a' && series.length > 0;
@@ -319,19 +318,20 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
     }),
   );
   const height = used - BAND_GAP;
-  const scaleOfBand = (band: keyof typeof BANDS, highest: number, format: (v: number, step: number) => string) => scaleOf(frames.get(band)!.h, highest, format, { band, offset: frames.get(band)!.top, total: height });
+  const frameOf = (band: keyof typeof BANDS) => frames.get(band)!;
+  const scaleOfBand = (band: keyof typeof BANDS, highest: number, format: (v: number, step: number) => string) => scaleOf(frameOf(band).h, highest, format, { band, offset: frameOf(band).top, total: height });
 
   const prompts = bars.map(({ read, write, uncached }) => read + write + uncached);
   const contextScale = scaleOfBand('context', Math.max(...prompts), (v) => (shares ? `${formatTokens(v)}<span class="share"><span class="sep"> · </span>${formatPercent(v / window)}</span>` : formatTokens(v)));
   const outputScale = scaleOfBand('output', Math.max(...bars.map(({ output }) => output)), formatTokens);
   const callScale = bands.includes('call') ? scaleOfBand('call', Math.max(...bars.map(({ cost: logged }) => logged ?? 0)), usdLabel) : null;
-  const spentValues = layers.flatMap((name) => bars.map((_, i) => spentBy(name, i) as number));
+  const spentValues = layers.flatMap((name) => spentOf[name] as number[]);
   const totalScale = bands.includes('total') ? scaleOfBand('total', Math.max(...spentValues), usdLabel) : null;
   const scales = [contextScale, outputScale, callScale, totalScale].flatMap((scale) => (scale ? [scale] : []));
 
   // each bar's marks, at its x: the prompt tokens stacked from the bottom of the Context band, the
   // output tokens and the cost from the bottom of theirs; `tops` the y of each dot
-  const base = (band: keyof typeof BANDS) => at(frames.get(band)!.top + frames.get(band)!.h - PAD);
+  const base = (band: keyof typeof BANDS) => at(frameOf(band).top + frameOf(band).h - PAD);
   const rect = (kind: string, i: number, top: number, bottom: number) => `<rect class="k-${kind}" x="${barX(i)}" y="${top}" width="${width}" height="${at(Math.max(0, bottom - top))}"/>`;
   const drawn = bars.map((bar, i) => {
     let below = 0;
@@ -362,7 +362,7 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
     .map(({ t, before, after }) => {
       const first = bars.findIndex((bar) => bar.t >= t);
       const x = first === -1 ? WIDTH : at(first * slot);
-      const { top, h } = frames.get('context')!;
+      const { top, h } = frameOf('context');
       return `<line data-mark data-t="${t}" data-before="${before}" data-after="${after}" x1="${x}" x2="${x}" y1="${top}" y2="${top + h}"/>`;
     })
     .join('');
@@ -372,7 +372,7 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
   const lines = totalScale
     ? layers
         .map((name) => {
-          const values = bars.map((_, i) => spentBy(name, i) as number);
+          const values = spentOf[name] as number[];
           const points = values.map((v, i): [number, number] => [middle(i), totalScale.y(v)]);
           const steps = points.map(([px, py], i) => (i === 0 ? `M${px} ${py}` : `L${px} ${points[i - 1][1]} L${px} ${py}`)).join(' ');
           const dots = points.map(([px, py], i) => `<path data-t="${bars[i].t}" data-v="${valueText(values[i])}" d="M${px} ${py} L${px} ${py}"/>`).join('');
@@ -387,8 +387,8 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
   const hover = hovers(
     height,
     bars.map((bar, i) => {
-      const own = spentBy('own', i);
-      const sub = spentBy('sub', i);
+      const own = spentOf.own[i];
+      const sub = spentOf.sub[i];
       const { stack, output, paid } = drawn[i];
       return {
         t: bar.t,
@@ -397,7 +397,7 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
           ...stack.map(({ top }, k) => ({ y: top, kind: `k-${TOKEN_KINDS[k][0]}` })),
           { y: output.top, kind: 'k-output' },
           ...(paid ? [{ y: paid.top, kind: 'k-cost' }] : []),
-          ...layers.map((name) => ({ y: totalScale!.y(spentBy(name, i) as number), kind: `k-${name}` })),
+          ...layers.map((name) => ({ y: totalScale!.y(spentOf[name][i] as number), kind: `k-${name}` })),
         ],
         head: bar.n > 1 ? `${bar.n} calls ${i === 0 ? 'up to' : `between ${formatClock(bars[i - 1].t)} and`} ${formatClock(bar.t)} · average per call` : formatClock(bar.t),
         rows: [
@@ -412,9 +412,9 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
     }),
   );
 
-  const names = bands.map((band) => `<span data-band-name="${band}" style="top:${cssPercent(frames.get(band)!.top / height - NAME_ROW / height)}">${BAND_NAMES[band]}</span>`).join('');
+  const names = bands.map((band) => `<span data-band-name="${band}" style="top:${cssPercent((frameOf(band).top - NAME_ROW) / height)}">${BAND_NAMES[band]}</span>`).join('');
   const kinds = [...TOKEN_KINDS.map(([field, name]) => `<span><i class="k-${field}"></i>${name}</span>`), ...(callScale ? ['<span><i class="k-cost"></i>cost per call</span>'] : [])];
-  const spent = layers.map((name) => `<span><i class="k-${name}"></i>${name === 'own' ? 'own turns' : 'sub-agents'} <span class="num">${formatCost(spentBy(name, count - 1))}</span></span>`);
+  const spent = layers.map((name) => `<span><i class="k-${name}"></i>${name === 'own' ? 'own turns' : 'sub-agents'} <span class="num">${formatCost(spentOf[name][count - 1])}</span></span>`);
   const refKeys = reached.length > 0 ? ['<span><i class="lvl-hot"></i><span class="num">75%</span></span><span><i class="lvl-critical"></i><span class="num">90%</span></span>'] : [];
   const { cold } = tokens;
   const coldNote = cold

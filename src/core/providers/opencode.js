@@ -215,7 +215,7 @@ function context({ turns, window }) {
 }
 
 // Burn rate from the session's own duration, token figures and the costs of its model calls, as
-// its cost chart adds them up.
+// its session chart adds them up.
 const burn = (session) => burnRate({ ...duration(session), costUsd: callsCost(session), ...tokens(session) });
 
 function sinceActivity(session, now) {

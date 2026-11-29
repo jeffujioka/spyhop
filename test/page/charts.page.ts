@@ -192,3 +192,19 @@ test('Session box within its plot', async () => {
     }
   }
 });
+
+test('Session box within its plot with no cost band', async () => {
+  // a Claude Code session logs no cost: two bands, and the box of a bar of several calls, whose
+  // head is the longest, still ends in the plot
+  const points = Array.from({ length: 400 }, (_, i) => call(at('10:00') + i * MINUTE_MS, 1000, 0, 0, 10));
+  const page = await sessionWith({ tokens: { points, hitRate: 'n/a', cold: null } }, 'session');
+
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 800 });
+    await hoverOver(page, 'session', '[data-bar]', 1);
+
+    const { boxes } = await crosshairAt(page, 'session', at('10:07'));
+    assert.equal(boxes.length, 1);
+    assert.ok(boxes[0].bottom <= boxes[0].plot, `at ${width} px the box ends ${boxes[0].bottom} px down a plot ${boxes[0].plot} px high`);
+  }
+});
