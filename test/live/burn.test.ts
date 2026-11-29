@@ -29,6 +29,24 @@ test('Burn rate of two sessions', async () => {
   assert.doesNotMatch(text(burn), /today|per day|\/day/i);
 });
 
+test('Burn rate readout under the chart', async () => {
+  const { burn } = await burnOf([
+    { title: 'a', calls: [spent(3, NOW - 30 * MINUTE), spent(1, NOW - 5 * MINUTE)] },
+    { title: 'b', calls: [spent(0.3, NOW - 4 * MINUTE)] },
+  ]);
+
+  // the boxes are in a readout under the chart, not in its plot, in two groups: all the sessions,
+  // and each session with its rate, at the minute of the box
+  const [plot] = parts(burn, 'data-part', 'plot');
+  const [readout] = parts(burn, 'data-part', 'readout');
+  assert.equal(parts(plot, 'data-box').length, 0);
+  assert.equal(parts(readout, 'data-box').length, 60);
+  assert.ok(burn.indexOf('data-part="readout"') > burn.indexOf('data-part="times"'));
+  const newest = text(parts(readout, 'data-box').at(-1)!);
+  assert.match(newest, /^\d\d:\d\d All sessions \$7\.80\/h By session a \$6\.00\/h b \$1\.80\/h$/);
+  assert.match(text(parts(readout, 'data-part', 'readout-hint')[0]), /^Point at the chart/);
+});
+
 test('Cost older than 10 minutes', async () => {
   const { burn } = await burnOf([{ title: 'a', calls: [spent(2, NOW - 11 * MINUTE)] }]);
 

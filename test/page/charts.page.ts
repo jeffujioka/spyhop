@@ -1,5 +1,6 @@
-// The crosshair and box of the live panel's two charts on hover: the burn rate chart on the
-// fleet screen, and the session chart on the session screen of the card FIX, opened by a click. The page runs in headless Chrome on the stand-in for Orca
+// The crosshair and readout of the live panel's two charts on hover: the burn rate chart on the
+// fleet screen, and the session chart on the session screen of the card FIX, opened by a click.
+// The page runs in headless Chrome on the stand-in for Orca
 // (test/page/helpers/), whose worker answers the fleet and the session a test sets
 // (test/page/helpers/answers.ts). A test rests the pointer over a point at the x its chart draws
 // it at, and reads what the chart then shows: the crosshairs, the dots and the boxes that are
@@ -17,7 +18,7 @@ import { openPanel } from './helpers/page.ts';
 const BURN_END = at('12:48');
 const burnLayers = burnLayersTo(BURN_END);
 
-// A session title of 40 characters, longer than a line of the burn rate box holds at 300 px.
+// A session title of 40 characters, longer than a line of the burn rate readout holds at 300 px.
 const LONG = 'Refactor the session reader for opencode';
 
 // The fleet screen of one card, with the burn rate chart of `layers` above.
@@ -34,43 +35,51 @@ async function hoverOver(page: Page, chart: string, selector: string, nth: numbe
 // The widths of the panel the boxes are checked at: the sidebar's, and a wider one.
 const WIDTHS = [300, 420];
 
-test('Crosshair and box on the burn rate chart', async () => {
+test('Crosshair and readout of the burn rate chart', async () => {
   const { page } = await fleetWithBurn();
   await page.locator('svg[data-chart="burn"]').waitFor();
 
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 800 });
+    const card = page.locator('[data-part="burn"]');
+    const rest = (await card.boundingBox())!.height;
     await hoverTime(page, 'burn', at('12:05'));
 
     const { crosshairs, dots, boxes } = await crosshairAt(page, 'burn', at('12:05'));
     assert.deepEqual(crosshairs, [at('12:05')]);
     assert.equal(dots, 4);
     assert.equal(boxes.length, 1);
-    assert.deepEqual(boxes[0].lines, ['12:05', 'total $12.30/h', 'ORCA $4.00/h', 'BOTO $4.80/h', 'FACT $3.00/h', 'others $0.50/h']);
-    assert.equal(boxes[0].half, 'right');
-    assert.ok(boxes[0].top < 4, `the box is ${boxes[0].top} px under the chart's top`);
-    assert.ok(boxes[0].bottom <= boxes[0].plot, `at ${width} px the box ends ${boxes[0].bottom} px down a plot ${boxes[0].plot} px high`);
+    // the minute, all the sessions, and each session with its rate
+    assert.deepEqual(boxes[0].lines, ['12:05', 'All sessions $12.30/h', 'By session ORCA $4.00/h BOTO $4.80/h FACT $3.00/h others $0.50/h']);
+    // fixed under the chart, wholly in the card, and the card does not move
+    assert.ok(boxes[0].top >= boxes[0].plot, `at ${width} px the readout starts ${boxes[0].top} px down a plot ${boxes[0].plot} px high`);
+    const [box, area] = await page.evaluate(() => [document.querySelector('[data-box][data-on]')!.getBoundingClientRect().toJSON(), document.querySelector('[data-part="burn"]')!.getBoundingClientRect().toJSON()]);
+    assert.ok(box.left >= area.left && box.right <= area.right && box.bottom <= area.bottom, `at ${width} px the readout is out of its card`);
+    assert.ok(Math.abs((await card.boundingBox())!.height - rest) < 1, `at ${width} px the card moved when the readout showed`);
     const key = await page.locator('[data-part="burn"] .key').first().textContent();
     for (const rate of ['ORCA $2.00/h', 'BOTO $1.00/h', 'FACT $0.50/h', 'others $0.25/h']) assert.ok(key?.includes(rate), `the key reads ${key}`);
   }
 
-  // ORCA named LONG: its line is cut short, with an ellipsis, and the box still ends in the plot
+  // ORCA named LONG: its name is whole in the readout and the card does not move
   const { page: long } = await fleetWithBurn(burnLayers.map((layer, k) => (k === 0 ? { ...layer, name: LONG } : layer)));
   await long.locator('svg[data-chart="burn"]').waitFor();
   for (const width of WIDTHS) {
     await long.setViewportSize({ width, height: 800 });
+    const card = long.locator('[data-part="burn"]');
+    const rest = (await card.boundingBox())!.height;
     await hoverTime(long, 'burn', at('12:05'));
 
     const { boxes } = await crosshairAt(long, 'burn', at('12:05'));
-    const [line] = boxes[0].lines.filter((text) => text?.startsWith('Refactor'));
-    assert.match(line ?? '', /^Refactor[^…]*… \$4\.00\/h$/);
-    assert.ok(boxes[0].bottom <= boxes[0].plot, `at ${width} px the box of ${LONG} ends ${boxes[0].bottom} px down a plot ${boxes[0].plot} px high`);
+    assert.match(boxes[0].lines[2] ?? '', new RegExp(`^By session ${LONG} \\$4\\.00/h `));
+    const [box, area] = await long.evaluate(() => [document.querySelector('[data-box][data-on]')!.getBoundingClientRect().toJSON(), document.querySelector('[data-part="burn"]')!.getBoundingClientRect().toJSON()]);
+    assert.ok(box.left >= area.left && box.right <= area.right && box.bottom <= area.bottom, `at ${width} px the readout of ${LONG} is out of its card`);
+    assert.ok(Math.abs((await card.boundingBox())!.height - rest) < 1, `at ${width} px the card moved when the readout showed`);
     const key = await long.locator('[data-part="burn"] .key').first().textContent();
     assert.ok(key?.includes(`${LONG} $2.00/h`), `the key reads ${key}`);
   }
 });
 
-test('Box away from the pointer', async () => {
+test('Readout away from the pointer', async () => {
   const { page } = await fleetWithBurn();
   await page.locator('svg[data-chart="burn"]').waitFor();
   await hoverTime(page, 'burn', at('12:05'));
@@ -81,8 +90,6 @@ test('Box away from the pointer', async () => {
   const { crosshairs, boxes } = await crosshairAt(page, 'burn', at('12:40'));
   assert.deepEqual(crosshairs, [at('12:40')]);
   assert.equal(boxes.length, 1);
-  assert.equal(boxes[0].half, 'left');
-  assert.ok(boxes[0].top < 4, `the box is ${boxes[0].top} px under the chart's top`);
   assert.equal(boxes[0].lines[0], '12:40');
 });
 
