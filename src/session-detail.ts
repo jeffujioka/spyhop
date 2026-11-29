@@ -28,16 +28,21 @@ export function sessionDetail(card: BuiltCard, { home, host, view }: { home: str
   const { cost, tokens, reading, counted } = sumsOf(card);
   // Claude Code logs no cost per model call, so nothing of its cost is split
   const claude = card.harness === 'claude';
-  const by = claude ? 'tokens' : 'cost';
   const subCost = claude || reading ? NA : sumOf(counted.map((sub) => spentOf(sub, 'costUsd')));
   const subSeries = counted.map((sub) => seriesOf(sub.stats));
   // the contexts the session reached: after a model call, and before a compaction
   const reached = series
     ? [...series.points.flatMap((point) => (point.context === null ? [] : [point.context])), ...series.marks.flatMap((mark) => (mark.before === null ? [] : [mark.before]))]
     : [];
-  // the cost the session's own model calls logged, after each of them
-  const own = series ? cumulativeCost(series.points) : NA;
-  const cacheRead = sumOf([series, ...subSeries].map((kept) => (kept ? kept.points.reduce((sum, point) => sum + point.read, 0) : NA)));
+  // the cost the session's own model calls and side calls logged, after each of them
+  const own = series ? cumulativeCost(spendsOf([series])) : NA;
+  // the cache share: what the model calls read from the cache, of their tokens; side calls are out
+  // of the cache figures
+  const callPoints = [series, ...subSeries].map((kept) => kept?.points ?? null);
+  const cacheRead = sumOf(callPoints.map((points) => (points ? points.reduce((sum, point) => sum + point.read, 0) : NA)));
+  const callTokens = sumOf(callPoints.map((points) => (points ? points.reduce((sum, point) => sum + point.read + point.write + point.uncached + point.output, 0) : NA)));
+  // the Copilot part of the cost, the sub-agents' while it counts them; Claude Code prices no call
+  const copilot = claude ? 0 : sumOf([series, ...subSeries].map((kept) => (kept ? (kept.copilotUsd ?? 0) : NA)));
   return {
     card: view,
     linked: card.linked,
@@ -46,12 +51,13 @@ export function sessionDetail(card: BuiltCard, { home, host, view }: { home: str
       cost,
       subShare: cost === NA || subCost === NA ? NA : cost > 0 ? subCost / cost : 0,
       tokens,
-      cacheShare: cacheRead !== NA && tokens !== NA && tokens > 0 ? cacheRead / tokens : NA,
+      cacheShare: cacheRead !== NA && tokens !== NA && callTokens !== NA && callTokens > 0 ? cacheRead / callTokens : NA,
       calls: stats.calls,
       failedTools: series ? Object.values(series.tools).reduce((sum, tool) => sum + tool.failed, 0) : NA,
       durationMs,
       startMs: stats.firstMessageMs,
     },
+    costFrom: cost === NA || copilot === NA ? { copilot: NA, logged: NA } : { copilot, logged: cost - copilot },
     context: series && {
       window: stats.contextMax,
       latest: stats.contextTokens,
@@ -72,11 +78,7 @@ export function sessionDetail(card: BuiltCard, { home, host, view }: { home: str
       perHour: cost !== NA && durationMs !== NA && durationMs > 0 ? cost / (durationMs / HOUR_MS) : NA,
       own,
       noCall: noCallCost(stats.costUsd, own),
-      // the sub-agents' model calls merged by time, as one series of at most SERIES_POINTS points
-      sub:
-        subCost === NA || subSeries.some((kept) => kept === null)
-          ? NA
-          : cumulativeCost(groupPoints(subSeries.flatMap((kept) => kept!.points).sort((a, b) => a.t - b.t), SERIES_POINTS)),
+      sub: subCost === NA || subSeries.some((kept) => kept === null) ? NA : cumulativeCost(spendsOf(subSeries as SessionSeries[])),
     },
     subAgents: view.subAgents && {
       ...view.subAgents,
@@ -84,7 +86,7 @@ export function sessionDetail(card: BuiltCard, { home, host, view }: { home: str
       agents: card.subAgents!.agents.map((sub) => subAgentView(sub, claude)),
     },
     tools: series && toolsOf(series.tools),
-    models: { by, rows: modelRows(series, counted, by) },
+    models: { by: 'cost', rows: modelRows(series, counted) },
     session: {
       startedMs: stats.firstMessageMs,
       thinking: stats.thinkingLevel,
@@ -95,6 +97,12 @@ export function sessionDetail(card: BuiltCard, { home, host, view }: { home: str
       host,
     },
   };
+}
+
+// The model calls and side calls of `kept` merged by time, as one series of at most SERIES_POINTS
+// points.
+function spendsOf(kept: SessionSeries[]): Point[] {
+  return groupPoints(kept.flatMap(({ points, sides }) => [...points, ...sides]).sort((a, b) => a.t - b.t), SERIES_POINTS);
 }
 
 // A sub-agent as the Sub-agents section draws it. Its start and end are the times of its
@@ -114,21 +122,30 @@ function subAgentView({ name, kind, model, task, running, stats, start, end }: N
   };
 }
 
-// The cost, or the tokens (`by`), by model over the session's own series and those of the
-// sub-agents `counted`, each with what used it: the main agent, and how many sub-agents. The
-// largest first, those that cannot be read last; the main agent's models first among equals.
-function modelRows(series: SessionSeries | null, counted: { stats: CardStats }[], by: 'cost' | 'tokens'): SessionView['models']['rows'] {
+// The cost by model over the session's own series and those of the sub-agents `counted`, each
+// with what used it: the main agent, how many sub-agents, and the session's side calls; for
+// Claude Code, which logs no cost per model call, the cost its newest `cost-state` gives each
+// model (`costs`), its sub-agents' included, with nothing said of what used it, and else its
+// models at n/a. The largest first, those that cannot be read last; the main agent's models first
+// among equals. A model a harness does not say who used is its agent's own.
+function modelRows(series: SessionSeries | null, counted: { stats: CardStats }[]): SessionView['models']['rows'] {
   const rows = new Map<string, SessionView['models']['rows'][number]>();
-  const add = (models: SessionSeries['models'], main: boolean) => {
-    for (const [model, { cost, tokens }] of Object.entries(models)) {
-      const value: Num = by === 'tokens' ? tokens : (cost ?? NA);
+  const add = (models: SessionSeries['models'], own: boolean) => {
+    for (const [model, { cost, main: used = true, side = false }] of Object.entries(models)) {
+      const value: Num = cost ?? NA;
+      const main = own && used;
+      const subAgents = !own && used ? 1 : 0;
       const row = rows.get(model);
-      if (!row) rows.set(model, { model, main, subAgents: main ? 0 : 1, value });
-      else Object.assign(row, { main: row.main || main, subAgents: row.subAgents + (main ? 0 : 1), value: sumOf([row.value, value]) });
+      if (!row) rows.set(model, { model, main, subAgents, sideCalls: own && side, value });
+      else Object.assign(row, { main: row.main || main, subAgents: row.subAgents + subAgents, sideCalls: row.sideCalls || (own && side), value: sumOf([row.value, value]) });
     }
   };
-  if (series) add(series.models, true);
-  for (const sub of counted) add(seriesOf(sub.stats)?.models ?? {}, false);
+  if (series?.costs) {
+    for (const [model, value] of Object.entries(series.costs)) rows.set(model, { model, main: false, subAgents: 0, sideCalls: false, value });
+  } else {
+    if (series) add(series.models, true);
+    for (const sub of counted) add(seriesOf(sub.stats)?.models ?? {}, false);
+  }
   return [...rows.values()].sort((a, b) => (b.value === NA ? -1 : b.value) - (a.value === NA ? -1 : a.value));
 }
 

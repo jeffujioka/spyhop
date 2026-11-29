@@ -3,6 +3,7 @@ import { NA, readStats } from '../../src/core/providers/index.js';
 import { fixtureText } from '../helpers/files.ts';
 import { ompMessage } from './helpers/entries.ts';
 import { expect } from './helpers/expect.ts';
+import { withCopilotPrices } from '../helpers/prices.ts';
 
 // One synthetic assistant message entry; `usage` is left out when null.
 const assistant = (isoTime, usage, model = 'm') => ompMessage('assistant', isoTime, usage, { model });
@@ -115,6 +116,22 @@ describe('omp session: the series of the whole session', () => {
     expect(warm.detail.cold).toEqual({ count: 0, tokens: 0, cost: 0 });
   });
 
+  test('a Copilot cold start costs its cache write at the price table', () => {
+    withCopilotPrices({ m: { input: 100, cachedInput: 10, cacheWrite: 125, output: 500, tiers: [{ over: 500_000, input: 200, cachedInput: 20, cacheWrite: 250, output: 1000 }] } });
+    const copilot = (minute: number, u: object) => ompMessage('assistant', at(minute), u, { provider: 'github-copilot', model: 'm' });
+
+    const stats = whole([
+      copilot(1, usage(0, 300_000, 10, 1)),
+      copilot(2, usage(300_000, 10, 10, 1)),
+      copilot(3, usage(0, 600_000, 10, 1, 2.5, 2.25)),
+    ]);
+
+    // a prompt of 600,010 tokens, past the tier: 600,000 written at 250 credits per million, not
+    // the 2.25 USD omp logged
+    expect(stats.detail.cold.count).toBe(1);
+    expect(stats.detail.cold.cost).toBeCloseTo(1.5, 10);
+  });
+
   test('an aborted call that logged no usage is no model call', () => {
     const call = (minute: number, u: object, extra: object) => ompMessage('assistant', at(minute), u, { model: 'm', ...extra });
     // what omp logs for a call it aborted or that failed before the model answered
@@ -130,7 +147,7 @@ describe('omp session: the series of the whole session', () => {
     expect(stats.detail.points.map((point: { t: number }) => point.t)).toEqual([Date.parse(at(1)), Date.parse(at(3))]);
     expect(stats.detail.cold).toEqual({ count: 0, tokens: 0, cost: 0 });
     expect(stats.detail.recent).toEqual([300_010, 300_020]);
-    expect(stats.detail.models).toEqual({ m: { cost: 1.1, tokens: 300_011 + 300_021 } });
+    expect(stats.detail.models).toEqual({ 'p/m': { cost: 1.1, tokens: 300_011 + 300_021, main: true, side: false } });
   });
 
   test('tool calls by tool, failures from their results', () => {
@@ -156,9 +173,12 @@ describe('omp session: the series of the whole session', () => {
 
     const stats = whole([on(1, 'claude-fable-5.2', 0.25), on(2, 'claude-opus-5.5-1m', 0.5), on(3, 'claude-fable-5.2', 0.75)]);
 
-    expect(stats.detail.models).toEqual({ 'claude-fable-5.2': { cost: 1, tokens: 220 }, 'claude-opus-5.5-1m': { cost: 0.5, tokens: 110 } });
+    expect(stats.detail.models).toEqual({
+      'p/claude-fable-5.2': { cost: 1, tokens: 220, main: true, side: false },
+      'p/claude-opus-5.5-1m': { cost: 0.5, tokens: 110, main: true, side: false },
+    });
     // a call that logged no cost leaves its model's cost unknown
     const unknown = whole([on(1, 'm', 0.25), ompMessage('assistant', at(2), { output: 5, totalTokens: 5 }, { model: 'm' })]);
-    expect(unknown.detail.models).toEqual({ m: { cost: null, tokens: 115 } });
+    expect(unknown.detail.models).toEqual({ 'p/m': { cost: null, tokens: 115, main: true, side: false } });
   });
 });

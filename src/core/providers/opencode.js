@@ -17,6 +17,7 @@
 
 import { burnRate, isNumber, tokenCount } from './shared.js';
 import { addCall, addCost, addMinute, detailOf, entryOf, newSeries, pushRecent } from '../series.js';
+import { callCost, COPILOT } from '../copilot-prices.js';
 
 function parseSession({ messages, compactions, tools, loggedCost, sources }) {
   const rows = Array.isArray(messages) ? messages : [];
@@ -71,12 +72,29 @@ function tokens(session) {
   return totalTokens === undefined ? {} : { totalTokens };
 }
 
-// Cost the database logged (herdr-session-stats decision D5); no price table. A current
-// session's is the total opencode keeps for it, which can be above the sum of its messages'
-// costs; a legacy session's is that sum.
+// A message that sent and wrote nothing (an aborted or failed request) is no model call.
+const isCall = (row) => [row.input, row.cacheRead, row.cacheWrite, row.output].some((count) => tokenCount(count) > 0);
+
+// The cost of the assistant message `row`, by the Copilot cost rule (`callCost`).
+function costOf(row) {
+  const tokens = { uncached: tokenCount(row.input), read: tokenCount(row.cacheRead), write: tokenCount(row.cacheWrite), output: tokenCount(row.output) };
+  return callCost(row.providerId, row.modelId, tokens, row.cost);
+}
+
+// The sum of the costs of the session's messages (see costOf); undefined when none has one, or
+// once a Copilot call's model is not in the Copilot price table.
+function callsCost(session) {
+  if (session.assistants.some((row) => row.providerId === COPILOT && costOf(row) === null)) return undefined;
+  return sumAssistants(session, costOf);
+}
+
+// Cost the database logged (herdr-session-stats decision D5): a current session's is the total
+// opencode keeps for it, which can be above the sum of its messages' costs; a legacy session's
+// is that sum. A session with a Copilot call costs the sum of its calls, each Copilot call priced
+// from the Copilot price table (D27).
 function cost(session) {
-  if (session.loggedCost !== null) return { costUsd: session.loggedCost };
-  const costUsd = sumAssistants(session, (row) => row.cost);
+  const priced = session.assistants.some((row) => row.providerId === COPILOT && isCall(row));
+  const costUsd = session.loggedCost !== null && !priced ? session.loggedCost : callsCost(session);
   return costUsd === undefined ? {} : { costUsd };
 }
 
@@ -118,7 +136,7 @@ function context({ turns, window }) {
 
 // Burn rate from the session's own duration, token figures and the costs of its model calls, as
 // its cost chart adds them up.
-const burn = (session) => burnRate({ ...duration(session), costUsd: sumAssistants(session, (row) => row.cost), ...tokens(session) });
+const burn = (session) => burnRate({ ...duration(session), costUsd: callsCost(session), ...tokens(session) });
 
 function sinceActivity(session, now) {
   const range = span(session);
@@ -138,9 +156,6 @@ function thinking({ turns }) {
   const latest = turns.findLast((row) => typeof row.modelId === 'string' && row.modelId);
   return typeof latest?.variant === 'string' && latest.variant ? { thinkingLevel: latest.variant } : {};
 }
-
-// A message that sent and wrote nothing (an aborted or failed request) is no model call.
-const isCall = (row) => [row.input, row.cacheRead, row.cacheWrite, row.output].some((count) => tokenCount(count) > 0);
 
 // The session's own model calls (see isCall). A sub-agent with none, which logs no cost until
 // its first call, then spent nothing (card-view.ts `spentOf`).
@@ -176,6 +191,8 @@ function detail(session) {
   const models = {};
   const minutes = [];
   let calls = 0;
+  // the cost of the Copilot calls, priced from the Copilot price table
+  let copilotUsd = 0;
   for (const row of assistants) {
     if (!isCall(row)) continue;
     const prompt = promptTokens(row);
@@ -185,10 +202,11 @@ function detail(session) {
       write: tokenCount(row.cacheWrite),
       uncached: tokenCount(row.input),
       output: tokenCount(row.output),
-      cost: isNumber(row.cost) ? row.cost : null,
+      cost: costOf(row),
       context: prompt > 0 ? prompt : null,
     };
     addCall(series, call);
+    if (row.providerId === COPILOT && isNumber(call.cost)) copilotUsd += call.cost;
     // A call counts in the minute it was made, by `created`, with its own cost: a current
     // session's minutes sum the costs of its calls, not the total opencode keeps for it (D18).
     addMinute(minutes, row.created, { ...call, tokens: tokenCount(messageTotal(row)) });
@@ -199,7 +217,8 @@ function detail(session) {
     }
     calls += 1;
     if (typeof row.modelId === 'string' && row.modelId) {
-      const byModel = entryOf(models, row.modelId, () => ({ cost: 0, tokens: 0 }));
+      const key = typeof row.providerId === 'string' && row.providerId ? `${row.providerId}/${row.modelId}` : row.modelId;
+      const byModel = entryOf(models, key, () => ({ cost: 0, tokens: 0 }));
       byModel.cost = addCost(byModel.cost, call.cost);
       byModel.tokens += tokenCount(messageTotal(row));
     }
@@ -215,7 +234,7 @@ function detail(session) {
   // or after it
   const marks = assistants.filter((row) => row.summary === 1 && row.error == null).map((row) => ({ t: row.created, before: null, after: null }));
   const range = span(session);
-  return detailOf({ recent, series, marks, cold, tools: byTool, models, minutes, firstEntry: range?.first, lastEntry: range?.last });
+  return { ...detailOf({ recent, series, marks, cold, tools: byTool, models, minutes, firstEntry: range?.first, lastEntry: range?.last }), copilotUsd };
 }
 
 // `input` is `{ messages, compactions, tools, loggedCost, sources }`: `messages`, the session's

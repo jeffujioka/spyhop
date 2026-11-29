@@ -118,14 +118,16 @@ type LiveOptions = {
   prepare?: (home: string) => void;
   storage?: MockHostOptions['storage'];
   onDraw?: (html: string, drawing: Drawing) => void;
+  now?: number;
 };
 
 // The live panel opened on this computer's Orca host with `workspaces`, under a temporary home,
-// with `TZ` set to UTC and Node's mock clock, of `setTimeout` and `Date`, at NOW: it asks again
-// only when a test lets the clock pass. Returns once its first request has started, before it is
-// answered. `homes`, `orca` and `held` go to the stand-ins (test/helpers/stand-ins.ts), so the
-// stand-in `orca` lists no other Orca host unless `orca` gives its lists; `prepare` runs first
-// with the home, to put files under it; `storage`: what the plugin's storage holds at first;
+// with `TZ` set to UTC and Node's mock clock, of `setTimeout` and `Date`, at `now`, NOW when not
+// given: it asks again only when a test lets the clock pass. Returns once its first request has
+// started, before it is answered. `homes`, `orca` and `held` go to the stand-ins
+// (test/helpers/stand-ins.ts), so the stand-in `orca` lists no other Orca host unless `orca` gives
+// its lists; `prepare` runs first with the home, to put files under it; `storage`: what the
+// plugin's storage holds at first;
 // `onDraw`: called with each drawing and whether it is of the screen drawn before it, as the
 // page's own drawing is, so it may throw.
 // `html()`: what the panel drew last; `requests(name)`: how many requests `name` it has started;
@@ -133,9 +135,9 @@ type LiveOptions = {
 // answer, so that the panel has taken it by the next turn of the event loop; `calls`: the
 // stand-ins' calls; `openTab(tab, range)`: presses the range tab `tab` and then, when given, the
 // range `range`, and waits for the tab drawn from its answer.
-export async function openLive(workspaces: HostWorkspace[], { homes = {}, orca = {}, held = [], prepare, storage, onDraw }: LiveOptions = {}) {
+export async function openLive(workspaces: HostWorkspace[], { homes = {}, orca = {}, held = [], prepare, storage, onDraw, now = NOW }: LiveOptions = {}) {
   setEnv('TZ', 'UTC');
-  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now });
   const home = useTempHome();
   prepare?.(home);
   const calls = standIns({ homes, orca, held });
@@ -302,12 +304,17 @@ export function ompCalls(home: string, path: string, { title, contexts, cost = 0
 // One model call of an omp session, at `at` (epoch ms): the prompt tokens it read from the cache,
 // wrote to it and sent uncached, its output tokens, its cost and the cost of its cache write
 // (USD), its premium requests, and the context after it; each one not given is not logged.
-// `prompted`: the time of the user message the call answers, none when not given; `tools`: the
-// tool calls it makes, each answered right after it; `cached`: it ended at `at` and wrote to a
-// prompt cache that lasts 5 minutes (omp's `usage.cttl` of `ephemeral5m`), so the cache goes cold
-// 5 minutes after it.
+// `provider` and `model`: those it logs, when not the session's; `side`: a side call of that
+// purpose (omp's `model_usage` entry), not a model call of the session; `prompted`: the time of
+// the user message the call answers, none when not given; `tools`: the tool calls it makes, each
+// answered right after it; `cttl`: it ended at `at` and wrote to a prompt cache that lasts 5
+// minutes or an hour (omp's `usage.cttl` of `ephemeral5m` or `ephemeral1h`), so the cache goes
+// cold that long after it.
 export type OmpCall = {
   at: number;
+  provider?: string;
+  model?: string;
+  side?: 'title-fork' | 'recap' | 'composer-prediction';
   read?: number;
   write?: number;
   uncached?: number;
@@ -318,7 +325,7 @@ export type OmpCall = {
   context?: number;
   prompted?: number;
   tools?: ToolCall[];
-  cached?: boolean;
+  cttl?: '5m' | '1h';
 };
 // A tool call of the tool `name`, whose result says it failed when `failed`.
 export type ToolCall = { name: string; failed?: boolean };
@@ -335,15 +342,16 @@ export const spent = (usd: number, at = NOW - 60_000): OmpCall => ({ at, output:
 // their times, each line an entry.
 function ompEntries(calls: OmpCall[], compactions: Compaction[], model: string) {
   const timestamp = (at: number) => new Date(at).toISOString();
-  const message = ({ at, read, write, uncached, output, cost, writeCost, premium, context, tools = [], cached = false }: OmpCall, i: number) => {
+  const message = ({ at, provider = PROVIDER, model: own = model, side, read, write, uncached, output, cost, writeCost, premium, context, tools = [], cttl }: OmpCall, i: number) => {
     const tokens = { input: uncached, cacheRead: read, cacheWrite: write, output };
     const usage = {
       ...Object.fromEntries(Object.entries(tokens).filter(([, value]) => value !== undefined)),
       totalTokens: Object.values(tokens).reduce<number>((sum, value) => sum + (value ?? 0), 0),
       ...(cost === undefined ? {} : { cost: { total: cost, ...(writeCost === undefined ? {} : { cacheWrite: writeCost }) } }),
       ...(premium === undefined ? {} : { premiumRequests: premium }),
-      ...(cached ? { cttl: { ephemeral5m: write ?? 0 } } : {}),
+      ...(cttl === undefined ? {} : { cttl: { [`ephemeral${cttl}`]: write ?? 0 } }),
     };
+    if (side) return { at, lines: [{ type: 'model_usage', timestamp: timestamp(at), purpose: side, provider, model: own, usage, stopReason: 'stop' }] };
     const id = (j: number) => `call-${i}-${j}`;
     const content = tools.map(({ name }, j) => ({ type: 'toolCall', id: id(j), name }));
     const results = tools.map(({ failed = false }, j) => ({ type: 'message', timestamp: timestamp(at), message: { role: 'toolResult', toolCallId: id(j), isError: failed } }));
@@ -355,12 +363,12 @@ function ompEntries(calls: OmpCall[], compactions: Compaction[], model: string) 
           timestamp: timestamp(at),
           message: {
             role: 'assistant',
-            provider: PROVIDER,
-            model,
+            provider,
+            model: own,
             usage,
             content,
             ...(context === undefined ? {} : { contextSnapshot: { promptTokens: context } }),
-            ...(cached ? { completedAt: at } : {}),
+            ...(cttl === undefined ? {} : { completedAt: at }),
           },
         },
         ...results,
@@ -449,9 +457,14 @@ export function claudeCalls(home: string, path: string, contexts: number[]) {
 // the tool uses it makes, each answered right after it.
 export type ClaudeCall = { at: number; read?: number; write?: number; uncached?: number; output?: number; tools?: ToolCall[] };
 
-// The lines of a Claude Code transcript of the folder `path` that log `calls` of `model` and
-// `compactions` (automatic ones), in the order of their times, each line an entry.
-function claudeEntries(path: string, calls: ClaudeCall[], compactions: Compaction[], model: string) {
+// A `cost-state` Claude Code logs at `at`: the cost, USD, it gives each model in its `modelUsage`,
+// and its total their sum; null: it holds no `modelUsage`.
+export type CostState = { at: number; models: Record<string, number> | null };
+
+// The lines of a Claude Code transcript of the folder `path` that log `calls` of `model`,
+// `compactions` (automatic ones) and `costStates`, in the order of their times, each line an
+// entry. A `cost-state` has no timestamp, as Claude Code writes none.
+function claudeEntries(path: string, calls: ClaudeCall[], compactions: Compaction[], model: string, costStates: CostState[] = []) {
   const entry = (at: number) => ({ sessionId: 'c1', isSidechain: false, cwd: path, timestamp: new Date(at).toISOString() });
   const response = ({ at, read = 0, write = 0, uncached = 0, output = 0, tools = [] }: ClaudeCall, i: number) => {
     const id = (j: number) => `toolu_${i}_${j}`;
@@ -480,24 +493,41 @@ function claudeEntries(path: string, calls: ClaudeCall[], compactions: Compactio
     at,
     lines: [{ type: 'system', subtype: 'compact_boundary', ...entry(at), compactMetadata: { trigger: 'auto', preTokens: before, postTokens: after } }],
   });
-  return [...calls.map(response), ...compactions.map(boundary)].sort((a, b) => a.at - b.at).flatMap(({ lines }) => lines);
+  const logged = ({ at, models }: CostState) => ({
+    at,
+    lines: [
+      {
+        type: 'cost-state',
+        sessionId: 'c1',
+        totalCostUSD: Object.values(models ?? {}).reduce((sum, usd) => sum + usd, 0),
+        ...(models && { modelUsage: Object.fromEntries(Object.entries(models).map(([name, costUSD]) => [name, { costUSD }])) }),
+      },
+    ],
+  });
+  return [...calls.map(response), ...compactions.map(boundary), ...costStates.map(logged)].sort((a, b) => a.at - b.at).flatMap(({ lines }) => lines);
 }
 
 // Claude Code's folder of the sessions of the folder `path` under `home`.
 const claudeDir = (home: string, path: string) => join(home, '.claude/projects', claudeSlug(path));
 
-// A Claude Code session of the folder `path`, which it records, with `calls` of `model` and
-// `compactions` (automatic ones), in the order of their times; `cost`: the session's total cost,
-// USD, which Claude Code logs after them, none when not given.
+// A Claude Code session of the folder `path`, which it records, with `calls` of `model`,
+// `compactions` (automatic ones) and `costStates`, in the order of their times; `cost`: the
+// session's total cost, USD, which Claude Code logs after them, none when not given.
 export function claudeSession(
   home: string,
   path: string,
-  { calls, compactions = [], model = 'claude-opus-4-6', cost }: { calls: ClaudeCall[]; compactions?: Compaction[]; model?: string; cost?: number },
+  {
+    calls,
+    compactions = [],
+    model = 'claude-opus-4-6',
+    cost,
+    costStates = [],
+  }: { calls: ClaudeCall[]; compactions?: Compaction[]; model?: string; cost?: number; costStates?: CostState[] },
 ) {
   const dir = claudeDir(home, path);
   mkdirSync(dir, { recursive: true });
   const logged = cost === undefined ? [] : [{ type: 'cost-state', sessionId: 'c1', totalCostUSD: cost }];
-  const lines = [...claudeEntries(path, calls, compactions, model), ...logged];
+  const lines = [...claudeEntries(path, calls, compactions, model, costStates), ...logged];
   writeFileSync(join(dir, 'c1.jsonl'), lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
 }
 

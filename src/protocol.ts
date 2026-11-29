@@ -113,14 +113,19 @@ export type SubAgentView = { name: string; kind: string; model: string; task: st
 // to none (`tools` too when the session made no tool call), `cost.sub` the sub-agents' cost over
 // time, `cost.noCall` what the harness logged of the session's own cost without a model call
 // (null when nothing); `subAgents`: the session's sub-agents, in the order they started, null
-// without any;
-// `models`: the models of the session and its sub-agents by what the harness logs of them;
+// without any; `costFrom`: where the figures' cost comes from, the cost of the Copilot calls
+// priced from the Copilot price table and the rest as the harness logged it, the sub-agents'
+// included as the cost counts them (both n/a when the cost or the split is not known);
+// `models`: the cost of the session and its sub-agents by model, each with what used it where the
+// harness says (Claude Code does not): the main agent, how many sub-agents, and the session's side
+// calls;
 // `session`: the Session section, `host` the Orca host's name when it is not this computer.
 export type SessionView = {
   card: CardView;
   linked: boolean;
   path: string;
   figures: { cost: Num; subShare: Num; tokens: Num; cacheShare: Num; calls: Num; failedTools: Num; durationMs: Num; startMs: Num };
+  costFrom: { copilot: Num; logged: Num };
   context: {
     window: Num;
     latest: Num;
@@ -134,7 +139,7 @@ export type SessionView = {
   cost: { harness: string; total: Num; perHour: Num; own: { t: number; v: number }[] | 'n/a'; noCall: number | null; sub: { t: number; v: number }[] | 'n/a' } | null;
   subAgents: { running: Num; total: number; cost: Num; agents: SubAgentView[] } | null;
   tools: { calls: number; failed: number; byTool: { name: string; calls: number; failed: number }[] } | null;
-  models: { by: 'cost' | 'tokens'; rows: { model: string; main: boolean; subAgents: number; value: Num }[] };
+  models: { by: 'cost'; rows: { model: string; main: boolean; subAgents: number; sideCalls: boolean; value: Num }[] };
   session: { startedMs: Num; thinking: string; latencyMs: Num; premium: Num; branch: string | null; remote: string | null; host: string | null };
 };
 
@@ -151,11 +156,27 @@ export type RangeTab = 'spend' | 'cache' | 'health';
 // its value there.
 export type RangePoint = { key: string; v: Num };
 
+// A row of a Spend tab's list: what it is of (a repo, a model, a harness) and its cost.
+export type SpendRow = { name: string; cost: Num };
+
 // The Spend tab of a range (src/history/views.ts), over every session the history store holds,
 // sub-agents included: its cost (n/a when a model call of it logged none), tokens and model calls,
-// and its cost by day or month, null for Day; every figure n/a, and no chart, when the store
-// cannot be opened.
-export type SpendView = { cost: Num; tokens: Num; calls: Num; chart: RangePoint[] | null };
+// and its cost by day or month, null for Day; its cost by repo, by model (with its provider where
+// the harness logs one) and by harness, each costliest first, a cost n/a last; the cost of omp's
+// side calls; and where the cost comes from, the Copilot calls' cost from the Copilot price table
+// and the rest as the harnesses logged it (both n/a when the cost is). Every figure n/a, the lists
+// empty, no chart and no sources when the store cannot be opened.
+export type SpendView = {
+  cost: Num;
+  tokens: Num;
+  calls: Num;
+  chart: RangePoint[] | null;
+  byRepo: SpendRow[];
+  byModel: SpendRow[];
+  byHarness: SpendRow[];
+  sideCost: Num;
+  sources: { copilot: Num; logged: Num } | null;
+};
 
 // The range tab `tab` over `range`, as the history store holds it: the Spend tab's view when it is
 // the Spend tab, else null; `request`: the panel's number of the request.
