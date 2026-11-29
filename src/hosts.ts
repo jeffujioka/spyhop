@@ -57,31 +57,54 @@ export function remoteHosts({ hosts, environments }: HostLists, hostIds: string[
   return remote;
 }
 
-// An Orca host whose harness sessions the catch-up reads (src/history/catch-up.ts): its hostId,
-// its name and its alias, as `remoteHosts` gives them.
-export type HistoryHost = { id: string; name: string; alias: string };
+// An Orca host whose harness sessions the catch-up reads (src/history/catch-up.ts): its name and
+// its alias, as `remoteHosts` gives them. The catch-up keys its rows by the machine the alias
+// reaches.
+export type HistoryHost = { name: string; alias: string };
 
-// Every SSH host `lists` names (`ssh:<Orca id>`) and every paired Orca server (`runtime:<env id>`),
-// one per alias: a paired server deployed over a listed SSH target shares its home, which is
-// read once, as the SSH host's.
+// Every SSH host `lists` names and every paired Orca server, one per alias, in the lists' order,
+// the SSH hosts first: a paired server deployed over a listed SSH target shares its alias, which
+// is asked once, as the SSH host's.
 export function historyHosts(lists: HostLists): HistoryHost[] {
   const sshIds = lists.hosts.filter((host) => host.kind === 'ssh').map((host) => `ssh:${host.id}`);
   const byAlias = new Map<string, HistoryHost>();
-  // the SSH hosts first, each in the lists' order
-  for (const [id, { name, alias }] of [...remoteHosts(lists, sshIds)].sort(([a], [b]) => Number(b.startsWith('ssh:')) - Number(a.startsWith('ssh:')))) {
-    if (!byAlias.has(alias)) byAlias.set(alias, { id, name, alias });
+  for (const [, { name, alias }] of [...remoteHosts(lists, sshIds)].sort(([a], [b]) => Number(b.startsWith('ssh:')) - Number(a.startsWith('ssh:')))) {
+    if (!byAlias.has(alias)) byAlias.set(alias, { name, alias });
   }
   return [...byAlias.values()];
 }
 
-// An Orca host's place, from what `uname -s` and, on another host, `printenv HOME` answered
-// there: its operating system, for the `stat` a session listing runs, and its home folder,
-// `home` when given (this computer's, where `printenv` is null). Throws when either program
-// failed or the home is empty. Each caller runs the programs as it schedules its own.
-export function placeOf(uname: RunResult, printenv: RunResult | null, home: string | null): { os: string; home: string } {
+// An Orca host's place, from what `uname -s` (or `uname -sn`) and, on another host, `printenv
+// HOME` answered there: its operating system, for the `stat` a session listing runs, its node
+// name lowercased, '' when `uname` printed none, and its home folder, `home` when given (this
+// computer's, where `printenv` is null). Throws when either program failed or the home is empty.
+// Each caller runs the programs as it schedules its own.
+export function placeOf(uname: RunResult, printenv: RunResult | null, home: string | null): { os: string; node: string; home: string } {
   const found = printenv ? printenv.stdout.trim() : home;
   if (uname.code !== 0 || printenv?.code || !found) throw new Error('machine place unknown');
-  return { os: uname.stdout.trim(), home: found };
+  const [os, node = ''] = uname.stdout.trim().split(/\s+/);
+  return { os, node: node.toLowerCase(), home: found };
+}
+
+// The machine id in `stdout`, the answer of the id program of a machine whose system is `os`
+// (macOS: the IOPlatformUUID `ioreg -rd1 -c IOPlatformExpertDevice` prints; any other system:
+// /etc/machine-id); '' when it holds none.
+export function machineIdIn(os: string, stdout: string): string {
+  return os === 'Darwin' ? (/"IOPlatformUUID" = "([^"]*)"/.exec(stdout)?.[1] ?? '') : stdout.trim();
+}
+
+// The identity of the machine whose system is `os` and node name `node`, asked through `exec` on
+// it: its machine id, lowercased (`machineIdIn`), else, when the id program answered without one
+// (it exited non-zero, but for ssh's 255, or printed none), its node name. Throws when the answer
+// is lost (`exec` rejects, as past its timeout, or ssh exits 255), or when both are empty: the
+// machine is unknown, never taken for its node name, which would key it twice.
+export async function machineOf(exec: Run, os: string, node: string): Promise<string> {
+  const answer = await (os === 'Darwin' ? exec('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']) : exec('cat', ['/etc/machine-id'])).catch(() => null);
+  if (!answer || answer.code === 255) throw new Error('machine unknown');
+  const id = answer.code === 0 ? machineIdIn(os, answer.stdout) : '';
+  const identity = (id || node).toLowerCase();
+  if (!identity) throw new Error('machine unknown');
+  return identity;
 }
 
 // An Orca agent of a paired server, in the server's group, with its pane, if any.

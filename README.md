@@ -9,8 +9,13 @@ herdr mod; the session readers in `src/core/` are copied from it, while `src/cor
 
 ## What the panel shows
 
-The panel is the Live panel, an HTML panel drawn in Orca's own theme, light or dark, which
-follows a change of theme without being loaded again. It opens on the fleet screen:
+The panel is an HTML panel drawn in Orca's own theme, light or dark, which follows a change of
+theme without being loaded again. Its tab bar holds four tabs, Live, Spend, Cache and Health, in
+that order, and the panel opens on Live. Spend, Cache and Health are the range tabs: under the
+tabs they show one range control, Day, Week, Month and Year, set to Day when the panel opens and
+shared by the three, so that a range pressed on one holds on the others; Live shows no range
+control. Spend is described under Spend tab; Cache and Health show only the tab bar and the range
+control for now. Live opens on the fleet screen:
 
 - **The header**: `Spyhop`, a `live` mark, and the number of agents in each Orca state
   (blocked, waiting, working, done) that any agent is in. The counts are drawn once a whole
@@ -241,7 +246,9 @@ own host's group. Their session files and git facts are read over `ssh <alias> -
 ConnectTimeout=5`, at most eight commands at once on a host whose SSH connection spyhop keeps
 for itself and four on any other (one whose own SSH settings already reuse connections, or
 whose settings cannot be read), with read-only commands only: `cd`,
-`uname -s`, `printenv HOME`, `cat`, `head`, `tail`, `dd` (reading a block, never writing one),
+`uname -s` (the history catch-up: `uname -sn`), `printenv HOME`, `cat` (the history catch-up
+also: `cat /etc/machine-id`), `ioreg -rd1 -c IOPlatformExpertDevice` (the history catch-up, on a
+Mac), `head`, `tail`, `dd` (reading a block, never writing one),
 `find` with `stat`, a bare `stat`, `git branch --show-current`, `git remote get-url`, `sqlite3
 -readonly` and `zstd -V`; the history catch-up also runs `find`, `dd`, `tail` and `sqlite3
 -readonly` within `sh -c`, which pipes their output through `zstd -q -c` and keeps their exit code.
@@ -265,12 +272,16 @@ fails, or `/tmp/spyhop-<uid>` is a symlink or another user's folder, the plugin 
 ## Refresh
 
 While the panel is open it asks the worker for what its screen shows, the fleet or the open
-session, every 2 seconds: each request starts 2 seconds after the previous one started, or as
-soon as that one is answered when it took longer, and never while another is unanswered. While
+session every 2 seconds, a range tab over its range every 60 seconds: each request starts that
+long after the previous one started, or as soon as that one is answered when it took longer, and
+never while another is unanswered. While
 it is closed or hidden it asks for nothing: a refresh that was running when it closed runs to its
 end, and no other starts. A refresh that fails leaves the screen as it was, and the next one
-draws it again. Opening a session's screen, or going back to the fleet, asks at once, or as soon
-as the request out is answered.
+draws it again. Opening a session's screen, going back to the fleet, or pressing another tab or
+range asks at once, or as soon as the request out is answered. The worker answers a range tab
+after a catch-up (below) of its own when no catch-up runs and the last one started 58 seconds
+ago or more, so that each 60-second refresh of a shown range tab reads what the harnesses logged
+since the one before.
 
 During a refresh each host's group appears as soon as that host's cards are built, without
 waiting for another host: this computer's are not held up by a slow SSH host or paired server.
@@ -280,9 +291,17 @@ refresh is never drawn.
 
 Apart from the panel, the worker runs a catch-up when it starts and every 15 minutes after,
 whether the panel is open or closed, and between catch-ups reads nothing for them. A catch-up
-reads this computer and every Orca host Orca lists, each SSH host and each paired Orca server (a
-paired server deployed over a listed SSH target shares that target's home, so it is read once,
-as the SSH host), another host over ssh (see Other hosts). On each it lists the omp and Claude
+reads this computer and every Orca host Orca lists, each SSH host and each paired Orca server,
+another host over ssh (see Other hosts). It first asks every other host the machine it reaches:
+its machine id (on a Mac the IOPlatformUUID of `ioreg -rd1 -c IOPlatformExpertDevice`, else
+`cat /etc/machine-id`), else, when that program answers without one, its node name (`uname
+-sn`), and its home (`printenv HOME`). Hosts of the same identity and home are one machine, read
+once, whatever aliases reach it, over the first of them in Orca's order; an alias that reaches
+this computer (its identity and home this computer's, asked the same way here) is never read
+over ssh, nor named as not read, since this computer is read here. A host whose identity or home
+cannot be asked, or is empty, is named as not read: an id answer lost to a timeout or a dropped
+connection never falls back to the node name, which would count the machine twice. While this
+computer's own identity cannot be asked, no other host is read. On each it lists the omp and Claude
 Code session files and sub-agent transcripts with one `find` for each, and reads each one into
 the history store (see What spyhop stores) from where its last
 read ended, one program at a time: a file whose size and modified time are those of its last read
@@ -302,6 +321,14 @@ worker's log and tried again at the next catch-up.
 A catch-up reads in two phases: first, on every Orca host at once, the files and opencode calls
 of the last 30 days, then the older ones, each phase's files newest first, so that a first
 catch-up of a long history shows the recent days soon.
+
+On the Mac it was built on (2026-11-28), with about 1 GB of omp and 34 MB of Claude Code
+session files and a 2 GB opencode database, and two other machines among Orca's hosts with
+3.3 GB of omp and Claude Code files and 27 MB of omp files, a catch-up that read every file
+again from its start took about 16 minutes with the panel open, nearly all of it the 3.3 GB over
+ssh, and left 56 MB of data in
+the history store, one host for each of the three machines. A later catch-up of the same files
+took about 15 seconds.
 
 ## What spyhop stores
 
@@ -349,8 +376,14 @@ next one. Claude Code's calls and costs are filed under one name per model, with
 `anthropic.` prefix, the `[1m]` context size or the date its names can carry. A file's repo is
 set when it is first read: the git origin of the folder
 it records first (omp: its `session` entry), else that folder, else `n/a`; a sub-agent's
-transcript counts in its own folder's repo and in its main session. Another program that holds
-the store, such as `sqlite3`, is waited for up to 5 seconds.
+transcript counts in its own folder's repo and in its main session. Another Orca host's lines are
+kept by the machine its alias reaches, `machine:<identity>:<home>`, not by the alias or Orca's id
+of it, so a target removed and added again in Orca, or reached under another alias, is counted
+once. A store that kept them by ssh alias or by node name, as spyhop did before, drops those
+lines once when it is opened, and the next catch-up reads those machines again, once each.
+Another program that holds the
+store, such as `sqlite3`, is waited for up
+to 5 seconds.
 A store that cannot be opened, or a Node in Orca that cannot load `node:sqlite`, is written to
 the worker's log once; the range tabs then read n/a, and Live is drawn as ever.
 
@@ -374,6 +407,16 @@ own panel, so the command does it through the Orca CLI: it finds the plugin's ke
 plugin list` (the spyhop install that is not disabled, when a Git and a folder install are both
 listed) and runs `orca plugin open <key> --panel spyhop`.
 
+## Status bar item
+
+The plugin puts one item in Orca's status bar, `$<cost> today`: today's model spend on every
+Orca host, the Spend tab's Day figure, set when the worker starts and after each catch-up (n/a
+when the history store cannot be opened). Its tooltip is `Spyhop: today's model spend on every
+Orca host`, and pressing it shows the panel, as the palette command does. It is there because
+Orca stops a plugin's worker after 5 minutes with no request, unless the plugin has a status bar
+item: with it, the worker runs while the plugin is enabled, so the 15-minute catch-ups go on with
+the panel closed.
+
 ## Install, develop, test
 
 - Install from Git: `orca plugin install https://github.com/jeffujioka/spyhop`, or from a clean
@@ -392,16 +435,30 @@ listed) and runs `orca plugin open <key> --panel spyhop`.
 - Test: `orca plugin test . --json` (`npm test`) runs the tests with Node's test runner and
   Orca's test kit; `orca plugin validate . --json` checks the manifest as Orca loads it.
 - Frame check: `bash scripts/frame-check.sh` runs the folder in the Orca app on this computer
-  as the dev plugin `local.spyhop`, opens the Live panel, asks the worker for the fleet and then
+  as the dev plugin `local.spyhop`. It needs `sqlite3`, and fails at once without it. It counts
+  the history store's catch-ups (its meta `catch-ups`, with `sqlite3 -readonly`, or from the file
+  alone while no worker holds the store), loads the
+  folder with `orca plugin dev watch` and restarts its worker (`orca plugin restart`: a watch of
+  a folder already loaded keeps the old worker, which starts no catch-up for up to 15 minutes),
+  opens the Live panel, asks the worker for the fleet and then
   for the session of each of its cards with `orca plugin dev request` (each answer under 1 MiB,
-  each series at most 120 points, every card's sub-agents read within 30 refreshes), then
-  shoots the fleet screen 300 and 420 pixels wide in Orca's dark and light themes on this
+  each series at most 120 points, every card's sub-agents read within 30 refreshes), waits up
+  to 30 minutes for the restarted worker's own catch-up to end, as long whether the store is
+  missing or filled, as a missing store or one left by a re-read reads every Orca host whole (see
+  Refresh; the wait ends as soon as the catch-up does), asks it for the
+  Spend tab over a day and a year (each answer under 1 MiB, its cost a number or `n/a`) and
+  checks that the store is not empty. It then takes one shot it does not keep, which shows the
+  panel: a panel opened while Orca's window is hidden asks the worker for nothing until shown.
+  Then it shoots the fleet screen 300 and 420 pixels wide in Orca's dark and light themes on this
   computer's own agents (the PNGs go to `.orca/shots/`; a theme takes effect only while Orca's
-  window is hidden or minimized) and fails on a `[frame]` error in
+  window is hidden or minimized) and fails on a `[frame]` error, a `node:sqlite` error or a
+  catch-up that cannot read or list a file of this computer in
   `orca plugin logs`; it unloads the folder when it exits. `orca plugin check` lists no HTML
-  panel and `orca plugin shot --scenario` refuses one, so the panel has no check scenarios: the
-  session screen's look is checked by eye. Orca asks for the dev plugin's approval again after
-  every change to a file of the folder, and the check prints the command that gives it.
+  panel, `orca plugin shot --scenario` refuses one and `orca plugin shot --act` presses only in
+  a components panel, so the panel has no check scenarios and no shot of a tab other than Live:
+  the session screen and the Spend tab are checked by eye. Orca asks for the dev plugin's
+  approval again after every change to a file of the folder, and the check prints the command
+  that gives it.
 - Page tests: `npm run test:page` runs the `test/page/**/*.page.ts` tests with Node's test runner
   (`npm test` does not): they compile the panel's page with the project's TypeScript, with no
   bundler, load it in headless Chrome, the Google Chrome installed in `/Applications` (Playwright
