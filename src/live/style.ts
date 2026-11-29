@@ -88,7 +88,7 @@ svg { display: block; }
 [data-ref] { stroke-width: 1; stroke-dasharray: 3 3; }
 [data-ref="0.75"] { stroke: var(--spy-hot); }
 [data-ref="0.9"] { stroke: var(--spy-critical); }
-[data-mark] { stroke: var(--orca-muted-foreground); stroke-width: 1; stroke-dasharray: 2 2; }
+[data-mark] { stroke: var(--orca-foreground); stroke-width: 1; stroke-dasharray: 2 2; }
 [data-scale] { stroke: var(--orca-muted-foreground); stroke-width: 1; opacity: .25; }
 /* the kinds of tokens, the cost of a model call, and the costs of a session's own model calls and of its sub-agents */
 .k-read { --k: var(--spy-s4); }
