@@ -3,7 +3,7 @@
 // Copilot call priced from the Copilot price table (test/helpers/prices.ts), a call through
 // `anthropic` and a `recap` side call, and a Claude Code session with a `cost-state` on each of
 // two days, both under a temporary home read by the real programs; from the fleet card to the
-// session screen's cost card, then the Spend tab's Week, from the history store the worker's
+// session chart's cost, then the Spend tab's Week, from the history store the worker's
 // catch-up filled (test/helpers/history.ts). Time is node:test's mock clock.
 // Then every Orca host end to end: this computer, the SSH host `devbox`, which has `zstd`, and
 // `oldbox`, which cannot be reached, stood in for by `orca` and `ssh` (test/helpers/stand-ins.ts),
@@ -66,7 +66,7 @@ test('costs end to end', async () => {
   const [card] = parts(opened.html(), 'data-part', 'card');
   assert.equal(figure(card, 'cost'), '$0.67');
 
-  // the session screen's cost card: the part from GitHub prices and the part omp logged
+  // the session chart's cost block: the part from GitHub prices and the part omp logged
   await open(opened, 'Fix the login bug');
   const [costCard] = parts(opened.html(), 'class', 'chart session-chart');
   assert.equal(figure(costCard, 'total'), '$0.67');

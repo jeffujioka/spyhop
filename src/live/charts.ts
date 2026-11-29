@@ -415,7 +415,7 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
   const names = bands.map((band) => `<span data-band-name="${band}" style="top:${cssPercent((frameOf(band).top - NAME_ROW) / height)}">${BAND_NAMES[band]}</span>`).join('');
   const kinds = [...TOKEN_KINDS.map(([field, name]) => `<span><i class="k-${field}"></i>${name}</span>`), ...(callScale ? ['<span><i class="k-cost"></i>cost per call</span>'] : [])];
   const spent = layers.map((name) => `<span><i class="k-${name}"></i>${name === 'own' ? 'own turns' : 'sub-agents'} <span class="num">${formatCost(spentOf[name][count - 1])}</span></span>`);
-  const refKeys = reached.length > 0 ? ['<span><i class="lvl-hot"></i><span class="num">75%</span></span><span><i class="lvl-critical"></i><span class="num">90%</span></span>'] : [];
+  const refKeys = reached.map(({ share }) => `<span><i class="lvl-${share === 0.75 ? 'hot' : 'critical'}"></i><span class="num">${formatPercent(share)}</span></span>`);
   const { cold } = tokens;
   const coldNote = cold
     ? `<div data-part="cold-note" class="muted"><span class="num">${cold.count}</span> cold start${cold.count === 1 ? '' : 's'} · <span class="num">${formatTokens(cold.tokens)}</span> written again · <span class="num">${formatCost(cold.cost)}</span></div>`

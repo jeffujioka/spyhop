@@ -99,7 +99,7 @@ test('a session with sub-agents end to end', async () => {
   assert.equal(parts(section, 'class', 'row item').length, 1);
   assert.equal(parts(section, 'data-agent').length, 3);
   assert.equal(figure(opened.html(), 'cost'), '$1.95');
-  // omp's total is its model calls' costs, so the cost card notes nothing logged without one
+  // omp's total is its model calls' costs, so the session chart's cost block notes nothing logged without one
   assert.deepEqual(parts(opened.html(), 'data-figure', 'noCall'), []);
 
   // the running sub-agent logs 0.10 USD more, then the refresh's 2 s
