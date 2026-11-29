@@ -12,7 +12,9 @@
 // `spyhop.session` builds
 // the cards the same way, posts nothing, and
 // answers with the session of the one card it asks for (src/session-detail.ts), or none when
-// Orca no longer lists its agent. The session reader's totals of each scanned session file are
+// Orca no longer lists its agent; asked with `trace`, with the session's Trace from the history
+// store too, once the catch-up has brought its files up to date (`readSession`), null when it
+// cannot be read. The session reader's totals of each scanned session file are
 // kept in the plugin's storage (capability `storage:own`), and nothing else is there: they are loaded
 // when the worker starts, which the first request waits for, and written at the end of a request
 // when a scan changed, at most once every 30 seconds, so a file scanned before is not scanned
@@ -29,6 +31,10 @@
 // A history store that cannot be opened is logged once; no catch-up runs then, and each range
 // tab's figures are n/a, while the fleet and the sessions are answered as ever. A range the store
 // cannot read is logged and answered n/a.
+// `spyhop.past` answers a past session's summary and Trace from the history store alone. A range
+// ask for the Spend tab places the sessions the cards of the last fleet or session build link to
+// (`placesOf`), so that the costliest sessions open their Live card, and names the hosts they ran
+// on; the fleet answer never waits on that.
 // `spyhop.focus` focuses a card's pane
 // in this computer's Orca window: an agent on this computer or an SSH workspace by Orca's
 // `terminal.focus`, one on a paired Orca server by `orca terminal switch` to the server's
@@ -48,10 +54,10 @@ import { createTtlCache } from './core/ttl-cache.js';
 import { run, runBytes } from './exec.ts';
 import { attentionRows, burnCard, type FleetAgent, groupCards, LOCAL, stateCounts } from './fleet.ts';
 import { orca as cli, historyHosts, type HostLists, listHosts, readServerAgents, type RemoteHost, remoteHosts, type ServerAgent } from './hosts.ts';
-import type { CardView, FleetAnswer, HostGroup, Num, Pane, RangeAnswer, SessionAnswer, SpendView } from './protocol.ts';
+import type { CardView, FleetAnswer, HostGroup, Num, PastAnswer, Pane, RangeAnswer, SessionAnswer, SpendView } from './protocol.ts';
 import { type CatchUp, createCatchUp } from './history/catch-up.ts';
 import { openStore, type Store } from './history/store.ts';
-import { spendView } from './history/views.ts';
+import { type Places, spendView } from './history/views.ts';
 import { sessionDetail } from './session-detail.ts';
 
 // How long Orca's lists of hosts and paired servers are kept: a server is paired seldom, its
@@ -65,7 +71,10 @@ const keptKey = (part: number) => (part === 0 ? KEPT_KEY : `${KEPT_KEY}.${part}`
 const KEPT_WRITE_MS = 30 * 1000;
 
 // The Spend tab's view when the history store cannot be opened or read.
-const SPEND_NA: SpendView = { cost: 'n/a', tokens: 'n/a', calls: 'n/a', chart: null, byRepo: [], byModel: [], byHarness: [], sideCost: 'n/a', sources: null };
+const SPEND_NA: SpendView = { cost: 'n/a', tokens: 'n/a', calls: 'n/a', chart: null, byRepo: [], byModel: [], byHarness: [], costliest: [], sideCost: 'n/a', sources: null };
+
+// How many characters of a machine's id name its Orca host when no card gave the host's name.
+const HOST_ID_CHARS = 8;
 
 // A range ask runs a catch-up when the last one started this long ago or more: less than the
 // panel's RANGE_REFRESH_MS by a margin, since the panel times its asks from when it sends them and
@@ -117,7 +126,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   function showToday(store: Store | null) {
     let cost: Num = 'n/a';
     try {
-      if (store) cost = spendView(store, 'day', Date.now()).cost;
+      if (store) cost = spendView(store, 'day', Date.now(), null).cost;
     } catch (error) {
       log(`spyhop: cannot read the history store: ${(error as Error).message}`);
     }
@@ -133,7 +142,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   const opening = openStore(home).then(
     (store) => {
       showToday(store);
-      const catchUp = createCatchUp({ run, runBytes, store, home, log, hosts: async () => historyHosts(await listsNow()) });
+      const catchUp = createCatchUp({
+        run,
+        runBytes,
+        store,
+        home,
+        log,
+        hosts: async () => historyHosts(await listsNow()),
+        aliasOf: async (hostId) => remoteHosts(await listsNow(), [hostId]).get(hostId)?.alias ?? null,
+      });
       const stopCatchUps = scheduleCatchUps(catchUp, log, () => showToday(store));
       return { store, catchUp, stopCatchUps };
     },
@@ -208,6 +225,48 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // One Orca host's agents, in the order Orca lists them, and their cards.
   type HostBuilt = { agents: (FleetAgent & { pane?: Pane | null })[]; cards: BuiltCard[] };
+
+  // The cards of the last build that link to a session file, with the name of their Orca host.
+  type Linked = { id: string; hostId: string; harness: string; file: string; host: string };
+  let linked: Linked[] = [];
+  // `placed`: the session id of a linked card's file (`<hostId> <harness> <file>` -> its id, null
+  // when its host cannot be placed), kept, a failed placing too, until the next catch-up starts,
+  // so that a host that cannot be reached is not probed at each ask; `placedAt`: the start of the
+  // catch-up it holds the ids of.
+  let placed = new Map<string, Promise<string | null>>();
+  let placedAt: number | null | undefined;
+
+  // What the Spend tab's costliest sessions need: the session id of each card of the last build
+  // that shows one -> the card's id, and the name of the Orca host of a store key: this computer
+  // `local`, another host the name of a card on it, else its machine's id shortened. A card whose
+  // host cannot be placed shows no session.
+  async function placesOf(catchUp: CatchUp): Promise<Places> {
+    if (placedAt !== catchUp.startedMs()) {
+      placed = new Map();
+      placedAt = catchUp.startedMs();
+    }
+    const shown = new Map<string, string>();
+    const names = new Map<string, string>();
+    await Promise.all(
+      linked.map(async (card) => {
+        const key = [card.hostId, card.harness, card.file].join('\0');
+        let asked = placed.get(key);
+        if (!asked) {
+          asked = catchUp.sessionId(card.hostId, card.harness, card.file).catch((error) => {
+            log(`spyhop: cannot place the session of ${card.id}: ${(error as Error).message}`);
+            return null;
+          });
+          placed.set(key, asked);
+        }
+        const id = await asked;
+        if (id === null) return;
+        shown.set(id, card.id);
+        names.set(id.slice(0, id.indexOf('\0')), card.host);
+      }),
+    );
+    const hostName = (key: string) => names.get(key) ?? (key.startsWith('machine:') ? key.split(':')[1].slice(0, HOST_ID_CHARS) : key);
+    return { shown, hostName };
+  }
 
   // The cards of every Orca agent, built once per request: the agents in the order Orca lists
   // them, the built cards, each card's view by its id and each remote host's name by its id.
@@ -297,11 +356,15 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
       }
     }
+    const built = [...others, ...servers].flatMap((host) => host.cards);
+    // the sessions the cards link to, placed lazily when the Spend tab asks (`placesOf`): placing
+    // one may probe an Orca host over ssh, which no fleet answer waits on
+    linked = built.flatMap((card) => (card.file === null || card.harness === null ? [] : [{ id: card.id, hostId: card.hostId, harness: card.harness, file: card.file, host: names.get(card.hostId) ?? card.hostId }]));
     return {
       // in the order Orca lists them, which is the order of the groups
       agents: [...(await Promise.all(listing)).flat(), ...servers.flatMap(({ agents }) => agents)],
       views,
-      cards: [...others, ...servers].flatMap((built) => built.cards),
+      cards: built,
       names,
     };
   }
@@ -325,13 +388,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     };
   });
 
-  orca.panels.handle('spyhop.session', async ({ request, card: id }): Promise<SessionAnswer> => {
-    const { agents, cards, views, names } = await build(null);
+  // The Trace of the session of `card`, its files brought up to date in the history store first
+  // (`readSession`); null when the store cannot be opened or read, the card links to no session,
+  // or its host cannot be read now.
+  async function traceOf(card: BuiltCard) {
+    const history = await opening;
+    if (!history || card.file === null || card.harness === null) return null;
+    const id = await history.catchUp.readSession(card.hostId, card.harness, card.file);
+    if (id === null) return null;
+    try {
+      return history.store.trace(id);
+    } catch (error) {
+      log(`spyhop: cannot read the history store: ${(error as Error).message}`);
+      return null;
+    }
+  }
+
+  orca.panels.handle('spyhop.session', async ({ request, card: id, trace }): Promise<SessionAnswer> => {
+    const { cards, views, names } = await build(null);
     const card = cards.find((built) => built.id === id);
     if (!card) return { request, session: null };
-    const { hostId } = agents.find((agent) => agent.id === id)!;
-    const host = hostId === LOCAL ? null : (names.get(hostId) ?? hostId);
-    return { request, session: sessionDetail(card, { home, host, view: views.get(id)!, now: Date.now() }) };
+    const host = card.hostId === LOCAL ? null : (names.get(card.hostId) ?? card.hostId);
+    const session = sessionDetail(card, { home, host, view: views.get(id)!, now: Date.now() });
+    return { request, session: trace ? { ...session, trace: await traceOf(card) } : session };
   });
 
   orca.panels.handle('spyhop.range', async ({ request, tab, range }): Promise<RangeAnswer> => {
@@ -343,10 +422,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (tab !== 'spend') return { request, tab, range, spend: null, ...read };
     // a read that fails, such as a store held past its busy timeout, is n/a until one succeeds
     try {
-      return { request, tab, range, spend: spendView(store, range, Date.now()), ...read };
+      return { request, tab, range, spend: spendView(store, range, Date.now(), await placesOf(catchUp)), ...read };
     } catch (error) {
       log(`spyhop: cannot read the history store: ${(error as Error).message}`);
       return { request, tab, range, spend: SPEND_NA, ...read };
+    }
+  });
+
+  // A past session's summary and Trace, from the history store alone: the harness may have deleted
+  // its files since. Null when the store cannot be opened or read, or keeps none of it.
+  orca.panels.handle('spyhop.past', async ({ request, session }): Promise<PastAnswer> => {
+    const history = await opening;
+    if (!history) return { request, past: null };
+    try {
+      const summary = history.store.summary(session);
+      return { request, past: summary && { summary, trace: history.store.trace(session) } };
+    } catch (error) {
+      log(`spyhop: cannot read the history store: ${(error as Error).message}`);
+      return { request, past: null };
     }
   });
 

@@ -1,18 +1,23 @@
 // The session screen of the live panel, as markup, under the tab bar with Live shown: the header,
 // with the back control, the Orca
-// state and the title, and the Focus button when the agent has a pane; the four figures; the
-// context, tokens and cost cards; then the Sub-agents, Tools, Models and Session sections. A part
+// state and the title, and the Focus button when the agent has a pane; under it, the Figures and
+// Trace switch. With Figures: the four figures; the
+// context, tokens and cost cards; then the Sub-agents, Tools, Models and Session sections. With
+// Trace: the session's Trace (src/live/trace.ts), once an answer brings it. A part
 // with nothing to show is not drawn; a figure that cannot be read reads n/a. While the session's
 // sub-agents are being read, its cost says how many are. Until the session is answered, the
 // header is the fleet's card's and the screen says it is loading.
+// A past session, one with no Live card, has its own screen (`pastScreen`).
 // Pure: an answer in, a markup string out (src/panel.ts draws it).
 
 import { formatAge, formatCost, formatCostPerHour, formatCount, formatDate, formatDay, formatDuration, formatPercent, formatSeconds, formatTokens, orNa } from '../core/format.js';
-import type { CardView, SessionView, SubAgentView } from '../protocol.ts';
+import { HARNESS_NAMES } from '../agent-cards.ts';
+import type { CardView, PastAnswer, Range, RangeTab, SessionView, SubAgentView } from '../protocol.ts';
 import { agentBars, contextChart, costChart, tokensChart } from './charts.ts';
 import { readingNote } from './fleet.ts';
 import { costPart, esc, NAMED_ROWS, num, topRows } from './html.ts';
 import { tabBar } from './tabs.ts';
+import { traceScreen } from './trace.ts';
 
 // The sub-agents the Sub-agents section draws a bar of, those that started last, unless every
 // one is asked for.
@@ -24,7 +29,8 @@ const KIND_COLOURS = 6;
 // What the screen is drawn with besides the answer: the fleet's card of the session, for the
 // header before the answer is in; `showAll`: whether every sub-agent is listed; `now`: epoch ms,
 // from which a running sub-agent's time is told.
-export type SessionUi = { card: CardView | null; showAll: boolean; now: number };
+// `trace`: whether Trace is pressed, else Figures.
+export type SessionUi = { card: CardView | null; showAll: boolean; now: number; trace: boolean };
 
 const BACK = '<button type="button" data-press="back" class="back" aria-label="Back">‹</button>';
 
@@ -141,12 +147,53 @@ function session({ startedMs, thinking, latencyMs, premium, branch, remote, host
   return `<section data-part="session" class="box">${heading('Session', '')}${drawn.join('')}</section>`;
 }
 
+// The Figures and Trace switch, `trace` pressed or Figures.
+function viewSwitch(trace: boolean) {
+  const views = [
+    ['figures', 'Figures', !trace],
+    ['trace', 'Trace', trace],
+  ] as const;
+  return `<div data-part="switch" class="row">${views.map(([name, label, pressed]) => `<button type="button" data-press="view:${name}" aria-pressed="${pressed}">${label}</button>`).join('')}</div>`;
+}
+
+// The session's Trace (src/live/trace.ts): until an answer brings it, a line that says it is
+// being read; one that cannot be read, a line that says so.
+function traceOf(trace: SessionView['trace']) {
+  if (trace === undefined) return '<p data-part="trace-loading" class="muted">Reading the Trace…</p>';
+  if (trace === null) return '<p data-part="trace-none" class="muted">The Trace of this session cannot be read.</p>';
+  return traceScreen(trace);
+}
+
 export function sessionScreen(view: SessionView | null, ui: SessionUi): string {
   const { card } = ui;
   if (!view) return `<main data-screen="session">${tabBar('live', null)}${header(card, card?.folder ?? '')}<p data-part="loading" class="muted">Reading the session…</p></main>`;
+  const top = `<main data-screen="session">${tabBar('live', null)}${header(view.card, view.path)}${viewSwitch(ui.trace)}`;
+  if (ui.trace) return `${top}${traceOf(view.trace)}</main>`;
   return (
-    `<main data-screen="session">${tabBar('live', null)}${header(view.card, view.path)}${figures(view.figures, view.card.reading)}` +
+    `${top}${figures(view.figures, view.card.reading)}` +
     `${view.context ? contextChart(view.context) : ''}${view.tokens ? tokensChart(view.tokens) : ''}${view.cost ? costCard(view.cost, view.costFrom) : ''}` +
     `${view.subAgents ? subAgents(view.subAgents, ui) : ''}${view.tools ? tools(view.tools) : ''}${models(view.models)}${session(view.session)}</main>`
+  );
+}
+
+// The screen of a past session, one with no Live card, under the tab bar with the tab it was opened
+// from shown: the header, with the back control and its title, repo, harness and models; the cost,
+// tokens, duration and sub-agents of its summary; then its Trace, with no Figures and Trace switch.
+// `past` null: not answered yet, a line that says it is being read.
+export function pastScreen(past: PastAnswer['past'], from: { tab: RangeTab; range: Range }): string {
+  const tabs = tabBar(from.tab, null);
+  if (!past) return `<main data-screen="past">${tabs}<header data-part="header"><div class="row">${BACK}</div></header><p data-part="loading" class="muted">Reading the session…</p></main>`;
+  const { summary, trace } = past;
+  const word = (name: string, value: string) => `<span data-figure="${name}">${esc(value)}</span>`;
+  const meta = [word('repo', summary.repo), word('harness', HARNESS_NAMES[summary.harness] ?? summary.harness), word('models', summary.models.join(', '))].join(' · ');
+  const items = [
+    ['Cost', num('cost', formatCost(summary.cost))],
+    ['Tokens', num('tokens', orNa(summary.tokens, formatTokens))],
+    ['Duration', num('duration', formatDuration(summary.durationMs))],
+    ['Sub-agents', num('subAgents', `${summary.subAgents} sub-agent${summary.subAgents === 1 ? '' : 's'}`)],
+  ];
+  return (
+    `<main data-screen="past">${tabs}<header data-part="header"><div class="row">${BACK}<b class="title grow">${esc(summary.title)}</b></div><div class="meta">${meta}</div></header>` +
+    `<div class="figures">${items.map(([caption, value]) => `<div class="figure"><div class="muted">${caption}</div>${value}</div>`).join('')}</div>${traceOf(trace)}</main>`
   );
 }
