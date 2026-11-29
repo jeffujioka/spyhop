@@ -4,7 +4,7 @@
 // and the Spend tab's tiles, with an n/a cost and with an empty range. Pure: no worker.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { stackedChart, usdLabel } from '../../src/live/charts.ts';
+import { daysChart, usdLabel } from '../../src/live/charts.ts';
 import { barList, changeText, deltaChip, emptyState, kindOf, readNotes, segmentedBar, tile } from '../../src/live/html.ts';
 import { spendTab } from '../../src/live/spend.ts';
 import type { RangeAnswer, SpendView } from '../../src/protocol.ts';
@@ -94,16 +94,39 @@ test('a stacked chart has a column block per series, the totals as its points, a
     ],
   };
 
-  const html = stackedChart('cost', chart, (v) => `$${v.toFixed(2)}`, usdLabel);
+  const html = daysChart('cost', [{ kind: 'stack', name: 'cost', title: 'Cost', chart, format: (v) => `$${v.toFixed(2)}`, label: usdLabel }]);
 
   assert.equal(attr(parts(html, 'data-chart', 'range-cost')[0], 'data-stacked'), '');
   assert.deepEqual(parts(html, 'data-key').map((point) => [attr(point, 'data-key'), attr(point, 'data-v')]), [['2026-11-27', '3'], ['2026-11-28', 'n/a'], ['2026-11-26', '0']]);
   // a's blocks on the first two days, the others' on the first alone (n/a and 0 have none)
   assert.deepEqual(parts(html, 'data-layer').map((layer) => layer.match(/<rect/g)?.length), [2, 1]);
   assert.match(text(parts(html, 'class', 'row key muted')[0]), /copilot a others/);
-  const boxes = parts(html, 'data-box').map((box) => text(box));
-  assert.deepEqual(boxes, ['27 November a $2.00 others $1.00 total $3.00', '28 November a $1.00 others n/a total n/a', '26 November total $0.00']);
-  assert.equal(stackedChart('cost', { series: [], points: [] }, String, usdLabel), '');
+  // the boxes are in a readout under the chart, not in its plot, a series' name whole
+  assert.equal(parts(parts(html, 'data-part', 'plot')[0], 'data-box').length, 0);
+  const boxes = parts(parts(html, 'data-part', 'readout')[0], 'data-box').map((box) => text(box));
+  assert.deepEqual(boxes, ['27 November Cost $3.00 a $2.00 others $1.00', '28 November Cost n/a a $1.00 others n/a', '26 November Cost $0.00']);
+  assert.equal(daysChart('cost', [{ kind: 'stack', name: 'cost', title: 'Cost', chart: { series: [], points: [] }, format: String, label: usdLabel }]), '');
+});
+
+test('a chart of two bands has a scale of its own for each, one crosshair and one readout', () => {
+  const keys = ['2026-11-26', '2026-11-27', '2026-11-28'];
+  const rates = [0.96, 'n/a' as const, 1];
+  const html = daysChart('cache', [
+    { kind: 'share', name: 'hitRate', title: 'Cache hit rate', points: keys.map((key, i) => ({ key, v: rates[i] })), floor: true },
+    { kind: 'stack', name: 'cold', title: 'Cold starts', chart: { series: [{ name: 'expired', short: 'expired', provider: null }], points: keys.map((key, i) => ({ key, total: i, values: [i] })) }, format: String, label: String },
+  ]);
+
+  // the share never falls under 90%, so its scale runs from 90% to 100%; the other band's from 0
+  const labels = (band: string) => parts(html, 'data-label').filter((label) => attr(label, 'data-band') === band).map((label) => text(label));
+  assert.deepEqual(labels('hitRate'), ['95%', '100%']);
+  assert.deepEqual(labels('cold'), ['1', '2']);
+  // each band's points are named by it; the share's n/a day has no dot
+  assert.deepEqual(parts(html, 'data-key').filter((point) => attr(point, 'data-band') === 'hitRate').map((point) => attr(point, 'data-v')), ['0.96', 'n/a', '1']);
+  assert.equal(parts(html, 'data-cross').length, 3);
+  // one readout, a group per band
+  const readout = parts(html, 'data-part', 'readout');
+  assert.equal(readout.length, 1);
+  assert.deepEqual(parts(readout[0], 'data-box').map((box) => text(box)), ['26 November Cache hit rate 96% Cold starts 0', '27 November Cache hit rate n/a Cold starts 1 expired 1', '28 November Cache hit rate 100% Cold starts 2 expired 2']);
 });
 
 // A Spend answer of the cost `cost` and nothing else.

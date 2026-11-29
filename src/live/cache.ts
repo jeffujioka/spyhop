@@ -13,7 +13,7 @@
 import { formatCompact, formatCost, formatCount, formatPercent, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
 import type { CacheView, Num, Range, RangeAnswer } from '../protocol.ts';
-import { rangeChart, stackedChart } from './charts.ts';
+import { daysChart } from './charts.ts';
 import { type BarRow, barList, chip, deltaChip, emptyState, esc, num, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
 
 // Each miss cause: how a row names it, what happened, as a hint says it after the cold starts it
@@ -84,13 +84,18 @@ function coldStarts({ causes, costLeftOut }: CacheView) {
   return titled('Cold starts by cause', 'Model calls that wrote the prompt to the cache again instead of reading it, by what caused them: how many, the tokens written and what they cost', `${barList('cold', rows)}${note}`);
 }
 
-// The cold starts over time, stacked by cause, when the range has more than one day or month and
-// a cold start.
-function coldOverTime({ range, stack }: { range: Range; stack: CacheView['stack'] }) {
-  if (!stack || stack.points.length < 2 || stack.series.length === 0) return '';
-  const colours = stack.series.map(({ name }) => CAUSES[name]?.kind ?? 'k-others');
-  const label = (v: number) => formatCount(+v.toFixed(1));
-  return titled('Cold starts over time', range === 'year' ? 'How many cold starts each month had, by cause' : 'How many cold starts each day had, by cause', stackedChart('cold', stack, formatCount, label, colours));
+// The hit rate and the cold starts over time as one chart of two bands on one axis of days or
+// months: the hit rate when it is known on a day, on a scale that starts at 80% or 90% when it
+// never falls under it, and the cold starts stacked by cause when the range has more than one
+// day or month and a cold start; '' when it has neither.
+function overTime({ range, chart, stack }: { range: Range; chart: CacheView['chart']; stack: CacheView['stack'] }) {
+  const rate = chart?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'hitRate', title: 'Cache hit rate', points: chart, floor: true }] : [];
+  const cold =
+    stack && stack.points.length >= 2 && stack.series.length > 0
+      ? [{ kind: 'stack' as const, name: 'cold', title: 'Cold starts', chart: stack, format: formatCount, label: (v: number) => formatCount(+v.toFixed(1)), colours: stack.series.map(({ name }) => CAUSES[name]?.kind ?? 'k-others') }]
+      : [];
+  const bands = [...rate, ...cold];
+  return bands.length === 0 ? '' : titled('Cache over time', range === 'year' ? 'The cache hit rate and how many cold starts, by cause, each month had' : 'The cache hit rate and how many cold starts, by cause, each day had', daysChart('cache', bands));
 }
 
 // The returns by their time away: a row each with how many returns, how many found the cache
@@ -149,9 +154,5 @@ export function cacheTab({ range, cache, notRead, progress }: RangeAnswer): stri
   const head = readNotes({ notRead, progress }) + tiles(range, cache);
   const empty = cache.hitRate === NA && cache.cold.count === 0 && cache.away.every(({ returns }) => returns === 0) && [cache.compactions.idle, cache.compactions.full, cache.compactions.manual].every((count) => count === 0);
   if (empty) return head + emptyState();
-  const drawn = cache.chart?.some(({ v }) => v !== NA);
-  const over = cache.chart && drawn
-    ? titled('Cache hit rate over time', range === 'year' ? 'The cache hit rate of each month' : 'The cache hit rate of each day', rangeChart('hitRate', cache.chart, formatPercent, formatPercent, { area: true, top: 1 }))
-    : '';
-  return `${head}${over}${coldStarts(cache)}${coldOverTime({ range, stack: cache.stack })}${timeAway(cache)}${compactionKinds(cache)}${hints(cache)}`;
+  return `${head}${overTime({ range, chart: cache.chart, stack: cache.stack })}${coldStarts(cache)}${timeAway(cache)}${compactionKinds(cache)}${hints(cache)}`;
 }

@@ -302,8 +302,8 @@ test('the Cache tab end to end', async () => {
   const drawn = () => {
     const html = opened.html();
     // the hit rate chart, which has the day's calls
-    const [chart] = parts(html, 'data-chart', 'range-hitRate');
-    assert.ok(chart !== undefined && parts(chart, 'data-key').some((point) => attr(point, 'data-key') === '2026-11-27' && attr(point, 'data-v') !== 'n/a'), html);
+    const [chart] = parts(html, 'data-chart', 'range-cache');
+    assert.ok(chart !== undefined && parts(chart, 'data-key').some((point) => attr(point, 'data-band') === 'hitRate' && attr(point, 'data-key') === '2026-11-27' && attr(point, 'data-v') !== 'n/a'), html);
     // the five causes, with the cold starts of omp, Claude Code and opencode
     // the omp call after 3 hours is back after the cache expired: the call before it logged none, so the 5 minutes of the one before count
     assert.equal(figure(html, 'cold-expired'), '2 · 2,000 · $0.10');

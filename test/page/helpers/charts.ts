@@ -57,13 +57,13 @@ export async function hoverTime(page: Page, chart: string, t: number) {
 }
 
 // What a chart shows of its crosshair and box: the time and x of each visible crosshair, the
-// visible dots, and each visible box's lines and the half of the plot it is in, `top` and
+// visible dots, and each visible box's lines, `top` and
 // `bottom` its edges' distances from the plot's top and `plot` the plot's height, in px.
 export type Shown = {
   crosshairs: number[];
   xs: number[];
   dots: number;
-  boxes: { lines: (string | null)[]; half: string; top: number; bottom: number; plot: number }[];
+  boxes: { lines: (string | null)[]; top: number; bottom: number; plot: number }[];
 };
 
 // What the chart `chart` shows of its crosshair and box, read in one go, so that no redraw takes
@@ -72,11 +72,9 @@ export function shown(page: Page, chart: string): Promise<Shown> {
   return page.evaluate((name) => {
     const svg = document.querySelector(`svg[data-chart="${name}"]`)!;
     const plot = svg.parentElement!;
-    // the boxes of the session chart and the burn rate chart are in a readout under the plot, those
-    // of the others in the plot
-    const holder = plot.querySelector('[data-box]') ? plot : (svg.closest('.chart') ?? plot);
+    // the boxes of every chart are in a readout under its plot
+    const holder = svg.closest('.chart, [data-part="figure"]')!;
     const area = plot.getBoundingClientRect();
-    const middle = area.left + area.width / 2;
     // shown when neither it nor what holds it is `display: none` or `visibility: hidden`;
     // Chrome's checkVisibility() reads an SVG element in a hidden group as visible
     const visible = (element: Element) => {
@@ -89,11 +87,10 @@ export function shown(page: Page, chart: string): Promise<Shown> {
       xs: crosses.map((cross) => Number(cross.getAttribute('data-x'))),
       dots: [...svg.querySelectorAll('[data-dot]')].filter(visible).length,
       boxes: [...holder.querySelectorAll('[data-box]')].filter(visible).map((box) => {
-        const { left, right, top, bottom } = box.getBoundingClientRect();
+        const { top, bottom } = box.getBoundingClientRect();
         return {
           // as the page lays it out: the rows of a group on lines of their own, read as one line
           lines: [...box.children].map((line) => (line as HTMLElement).innerText.replace(/\s+/g, ' ').trim()),
-          half: right <= middle ? 'left' : left >= middle ? 'right' : 'both',
           top: top - area.top,
           bottom: bottom - area.top,
           plot: area.height,

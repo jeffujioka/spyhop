@@ -322,6 +322,10 @@ const VIEW: HealthView = {
       { key: '2026-11-27', total: 1, values: [0, 1] },
     ],
   },
+  rates: [
+    { key: '2026-11-26', v: 0.003 },
+    { key: '2026-11-27', v: 0.001 },
+  ],
   byType: [
     { name: 'network', count: 2 },
     { name: 'server', count: 2 },
@@ -366,6 +370,19 @@ test('The chart over time stacks the failures in the colours of the by-type bars
   assert.notEqual(bar('network'), bar('server'));
   // Day has no chart
   assert.equal(parts(drawn({ chart: null }, 'day'), 'data-name', 'Failures over time').length, 0);
+});
+
+test("The chart over time has a band of the failed share of the model calls on a scale of its own", () => {
+  const [chart] = parts(drawn(), 'data-name', 'Failures over time');
+
+  // a share of a few tenths of a percent is not drawn on a scale of 0 to 100%
+  const labels = parts(chart, 'data-label').filter((label) => attr(label, 'data-band') === 'rate').map((label) => text(label));
+  assert.deepEqual(labels, ['0.2%', '0.4%']);
+  assert.deepEqual(parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'rate').map((point) => attr(point, 'data-v')), ['0.003', '0.001']);
+  assert.match(text(parts(chart, 'data-part', 'readout')[0]), /26 November Failed calls 3 network 2 server 1 Share of calls 0\.3%/);
+  // without a share to draw the chart is the failed calls' alone
+  const [alone] = parts(drawn({ rates: null }), 'data-name', 'Failures over time');
+  assert.equal(parts(alone, 'data-band-name').length, 0);
 });
 
 test('A range with no failed call says so and draws the tiles at 0', () => {

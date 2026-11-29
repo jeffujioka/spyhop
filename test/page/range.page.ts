@@ -33,7 +33,7 @@ const WEEK: SpendView = {
   sideShare: 0,
 };
 
-test('Box of the Week cost chart', async () => {
+test('Readout of the Week cost chart, a model name whole', async () => {
   const { page } = await openPanel(answersOf(() => ({ cards: [card(FIX)] }), { week: WEEK }));
   await page.locator('[data-press="tab:spend"]').click();
   await page.locator('[data-press="range:week"]').click();
@@ -45,7 +45,7 @@ test('Box of the Week cost chart', async () => {
   assert.deepEqual(crosshairs, [november(27)]);
   assert.deepEqual(
     boxes.map(({ lines }) => lines),
-    [['27 November', 'claude-opus-5… $2.00']],
+    [['27 November', 'Cost $2.00 claude-opus-5-5 $2.00']],
   );
 });
 

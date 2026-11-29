@@ -11,7 +11,7 @@
 import { formatCompact, formatCost, formatCount, formatPercent, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
 import type { CostlySession, Num, Range, RangeAnswer, SpendRow, SpendView } from '../protocol.ts';
-import { stackedChart, usdLabel } from './charts.ts';
+import { daysChart, usdLabel } from './charts.ts';
 import { type BarRow, barList, deltaChip, emptyState, esc, kindOf, NAMED_ROWS, num, pressable, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
 
 // What the previous period is called in the title of a change's chip.
@@ -108,7 +108,7 @@ export function spendTab({ range, spend, notRead, progress }: RangeAnswer): stri
   const head = readNotes({ notRead, progress }) + tiles(range, spend);
   if (cost === 0 && calls === 0 && tokens === 0) return head + emptyState();
   const over = chart
-    ? titled('Cost over time', range === 'year' ? 'What each month cost, by model' : 'What each day cost, by model', stackedChart('cost', chart, formatCost, usdLabel))
+    ? titled('Cost over time', range === 'year' ? 'What each month cost, by model' : 'What each day cost, by model', daysChart('cost', [{ kind: 'stack', name: 'cost', title: 'Cost', chart, format: formatCost, label: usdLabel }]))
     : '';
   const lists =
     list('repo', 'By repo', 'What each repo cost, by its origin, else its folder', byRepo) +

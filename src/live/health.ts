@@ -12,7 +12,7 @@
 import { formatCompact, formatCost, formatCount, formatSeconds, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
 import type { HealthView, Num, Range, RangeAnswer } from '../protocol.ts';
-import { stackedChart } from './charts.ts';
+import { daysChart } from './charts.ts';
 import { type BarRow, barList, chip, deltaChip, emptyState, esc, kindOf, NAMED_ROWS, num, readNotes, tile, titled } from './html.ts';
 
 // What the previous period is called in the title of a change's chip.
@@ -127,15 +127,18 @@ function tiles(range: Range, health: HealthView) {
 // The Health tab of `answer`; '' when it holds no Health tab.
 export function healthTab({ range, health, notRead, progress }: RangeAnswer): string {
   if (!health) return '';
-  const { failed, chart, byType, byHost, byProvider, cut, thinking } = health;
+  const { failed, chart, rates, byType, byHost, byProvider, cut, thinking } = health;
   const head = readNotes({ notRead, progress }) + tiles(range, health) + leftOut('retries', health.retriesLeftOut, 'no retries');
   const calm = failed === 0 ? emptyState('No failed model calls in this range') : '';
   const over =
     chart && failed !== NA && failed > 0
       ? titled(
           'Failures over time',
-          range === 'year' ? 'Failed model calls each month, by type' : 'Failed model calls each day, by type',
-          stackedChart('failed', chart, formatCount, (v) => (Number.isInteger(v) ? formatCount(v) : ''), chart.series.map(({ name }) => typeKind(name))),
+          range === 'year' ? 'Failed model calls each month, by type, and their share of the model calls' : 'Failed model calls each day, by type, and their share of the model calls',
+          daysChart('failed', [
+            { kind: 'stack', name: 'failed', title: 'Failed calls', chart, format: formatCount, label: (v) => (Number.isInteger(v) ? formatCount(v) : ''), colours: chart.series.map(({ name }) => typeKind(name)) },
+            ...(rates?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'rate', title: 'Share of calls', points: rates }] : []),
+          ]),
         )
       : '';
   const neutral = () => 'k-others';
