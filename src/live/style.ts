@@ -93,7 +93,7 @@ svg { display: block; }
 /* the kinds of tokens, the cost of a model call, and the costs of a session's own model calls and of its sub-agents */
 .k-read { --k: var(--spy-s4); }
 .k-write { --k: var(--spy-s3); }
-.k-uncached { --k: var(--spy-s1); }
+.k-uncached { --k: var(--spy-others); }
 .k-output { --k: var(--spy-s2); }
 .k-cost { --k: var(--spy-s5); }
 [data-layer="own"], .k-own { --k: var(--spy-s1); }

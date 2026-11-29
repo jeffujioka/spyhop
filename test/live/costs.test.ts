@@ -41,7 +41,7 @@ test('Session cost with side calls', async () => {
   assert.equal(figure(html, 'cost'), '$2.06');
   assert.equal(figure(html, 'calls'), '3');
   assert.deepEqual(models(html), ['anthropic/claude-opus-5.5 · main agent · $2.00', 'anthropic/claude-haiku-5.5 · side calls · $0.06']);
-  // the cost chart's own layer ends at the whole cost, side calls included
+  // the session chart's own turns line ends at the whole cost, side calls included
   const own = answer.session!.cost!.own;
   assert.ok(own !== 'n/a');
   assert.equal(own.at(-1)!.v.toFixed(2), '2.06');

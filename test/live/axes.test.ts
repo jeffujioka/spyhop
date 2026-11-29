@@ -83,6 +83,25 @@ test("Context band draws the window's lines it reaches", async () => {
   assert.match(keyText(chart), /75% 90%$/);
 });
 
+test('Key names only the window lines the scale reaches', async () => {
+  // a window of 128,000 tokens and a highest bar of 90,000: the scale tops at 100,000, which
+  // reaches the 75% line (96,000) and not the 90% one (115,200)
+  const session = await ompView({
+    calls: [
+      { at: at('10:00'), read: 80_000, write: 9000, uncached: 1000, output: 10, context: 90_000 },
+      { at: at('10:01'), read: 80_000, write: 9000, uncached: 1000, output: 10, context: 90_000 },
+    ],
+  });
+
+  const chart = sessionChart({ ...session, context: { ...session.context!, window: 128_000 } });
+  assert.deepEqual(
+    parts(chart, 'data-ref').map((line) => attr(line, 'data-ref')),
+    ['0.75'],
+  );
+  assert.match(keyText(chart), /75%$/);
+  assert.doesNotMatch(keyText(chart), /90%/);
+});
+
 test("Context band's scale without a window", async () => {
   const session = await claudeView([
     { at: at('10:00'), uncached: 100_000, output: 10 },

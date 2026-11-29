@@ -123,14 +123,14 @@ test('Session total opencode logged above its model calls', async () => {
     prepare: (home) => opencodeDatabase(home, 'current'),
   });
 
-  // the card, the figures and the cost card read opencode's own total
+  // the card, the figures and the cost block read opencode's own total
   assert.equal(formatCost(fleet.groups[0].cards[0].cost), '$2.50');
   assert.equal(figure(html, 'cost'), '$2.50');
   assert.equal(figure(html, 'total'), '$2.50');
-  // the cost chart adds up the model calls, so it ends below that total
+  // the session chart adds up the model calls, so it ends below that total
   assert.ok(answer.session.cost && answer.session.cost.own !== 'n/a');
   assert.equal(formatCost(answer.session.cost.own.at(-1)!.v), '$2.40');
-  // and the cost card says what opencode logged without a model call
+  // and the cost block says what opencode logged without a model call
   const [card] = parts(html, 'class', 'chart session-chart');
   assert.equal(figure(card, 'noCall'), '$0.10');
   assert.ok(text(card).includes('$0.10 logged without a model call'), text(card));
