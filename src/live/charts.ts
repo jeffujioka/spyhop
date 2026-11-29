@@ -120,10 +120,13 @@ const plot = (name: string, svg: string, over: string) => `<div data-part="plot"
 // A line of a box: its label ('' for a value alone), its value and, for a layer, the class of
 // the layer's colour.
 type Row = [label: string, value: string, kind?: string];
+// A group of lines of a box: its title, with its total and the class of its colour when it has
+// them, then its rows.
+type Group = { title: string; total?: string; kind?: string; rows: Row[] };
 // A point of a chart as its crosshair and box show it: its time `t` and x, the y of each layer's
 // dot there, with the class of the layer's colour (none for a dot in the colour of its line), and
-// its box: its first line `head`, then `rows`.
-type Hover = { t: number; x: number; dots: { y: number; kind: string }[]; head: string; rows: Row[] };
+// its box: its first line `head`, then `rows`, or `groups` when it has them.
+type Hover = { t: number; x: number; dots: { y: number; kind: string }[]; head: string; rows: Row[]; groups?: Group[] };
 
 // The crosshairs and boxes of the points `points` of a chart `height` high, each hidden until
 // the page (src/panel.ts) shows the one of the point nearest the pointer: `crosses`, for the
@@ -138,11 +141,12 @@ function hovers(height: number, points: Hover[]) {
       })
       .join(''),
     boxes: points
-      .map(({ t, head, rows }) => {
-        const lines = rows
-          .map(([label, value, kind]) => `<div>${kind ? `<i class="${kind}"></i>` : ''}${label ? `<span>${esc(label)}</span> ` : ''}<span class="num">${esc(value)}</span></div>`)
+      .map(({ t, head, rows, groups }) => {
+        const lines = (of: Row[]) => of.map(([label, value, kind]) => `<div>${kind ? `<i class="${kind}"></i>` : ''}${label ? `<span>${esc(label)}</span> ` : ''}<span class="num">${esc(value)}</span></div>`).join('');
+        const grouped = (groups ?? [])
+          .map(({ title, total, kind, rows: of }) => `<div class="group"><div class="title">${kind ? `<i class="${kind}"></i>` : ''}<b>${esc(title)}</b>${total === undefined ? '' : ` <span class="num">${esc(total)}</span>`}</div>${lines(of)}</div>`)
           .join('');
-        return `<div data-box data-t="${t}"><div class="num">${esc(head)}</div>${lines}</div>`;
+        return `<div data-box data-t="${t}"><div class="num">${esc(head)}</div>${groups ? grouped : lines(rows)}</div>`;
       })
       .join(''),
   };
@@ -245,8 +249,8 @@ const TOKEN_KINDS = [
 
 // The bands of the session chart, top to bottom, each the height of its plot in the chart's units;
 // each has a row of NAME_ROW for its name over it, and BAND_GAP under it.
-const BANDS = { context: 96, output: 36, call: 40, total: 52 } as const;
-const BAND_NAMES = { context: 'Context', output: 'Output', call: 'Cost per call', total: 'Cost so far' } as const;
+const BANDS = { context: 150, output: 54, call: 60, total: 84 } as const;
+const BAND_NAMES = { context: 'Input tokens (context)', output: 'Output tokens', call: 'Cost per call', total: 'Cost so far' } as const;
 const NAME_ROW = 14;
 const BAND_GAP = 6;
 // The widest a bar is, in the chart's units, however few its calls.
@@ -390,6 +394,7 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
       const own = spentOf.own[i];
       const sub = spentOf.sub[i];
       const { stack, output, paid } = drawn[i];
+      const input = bar.read + bar.write + bar.uncached;
       return {
         t: bar.t,
         x: middle(i),
@@ -400,21 +405,33 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
           ...layers.map((name) => ({ y: totalScale!.y(spentOf[name][i] as number), kind: `k-${name}` })),
         ],
         head: bar.n > 1 ? `${bar.n} calls ${i === 0 ? 'up to' : `between ${formatClock(bars[i - 1].t)} and`} ${formatClock(bar.t)} · average per call` : formatClock(bar.t),
-        rows: [
-          ['context', contextText(bar.context)],
-          ['input tokens', formatCount(bar.read + bar.write + bar.uncached)],
-          ...TOKEN_KINDS.map(([field, name]): Row => [name, formatCount(bar[field]), `k-${field}`]),
-          ['cost per call', bar.cost === null ? 'n/a' : formatCost(bar.cost), 'k-cost'],
-          ['own turns so far', formatCost(own), 'k-own'],
-          ['sub-agents so far', formatCost(sub), 'k-sub'],
-          ['total so far', own === 'n/a' || sub === 'n/a' ? 'n/a' : formatCost(own + sub)],
+        rows: [],
+        groups: [
+          {
+            title: 'Input tokens',
+            total: formatCount(input),
+            rows: [
+              ...TOKEN_KINDS.slice(0, 3).map(([field, name]): Row => [name, `${formatCount(bar[field])}\u00a0·\u00a0${input > 0 ? formatPercent(bar[field] / input) : 'n/a'}`, `k-${field}`]),
+              [bar.n > 1 ? 'context at the last call' : 'context', contextText(bar.context)],
+            ],
+          },
+          { title: 'Output tokens', total: formatCount(bar.output), kind: 'k-output', rows: [] },
+          {
+            title: 'Cost',
+            rows: [
+              ['this call', bar.cost === null ? 'n/a' : formatCost(bar.cost), 'k-cost'],
+              ['own turns so far', formatCost(own), 'k-own'],
+              ['sub-agents so far', formatCost(sub), 'k-sub'],
+              ['total so far', own === 'n/a' || sub === 'n/a' ? 'n/a' : formatCost(own + sub)],
+            ],
+          },
         ],
       };
     }),
   );
 
   const names = bands.map((band) => `<span data-band-name="${band}" style="top:${cssPercent((frameOf(band).top - NAME_ROW) / height)}">${BAND_NAMES[band]}</span>`).join('');
-  const kinds = [...TOKEN_KINDS.map(([field, name]) => `<span><i class="k-${field}"></i>${name}</span>`), ...(callScale ? ['<span><i class="k-cost"></i>cost per call</span>'] : [])];
+  const kinds = TOKEN_KINDS.slice(0, 3).map(([field, name]) => `<span><i class="k-${field}"></i>${name}</span>`);
   const spent = layers.map((name) => `<span><i class="k-${name}"></i>${name === 'own' ? 'own turns' : 'sub-agents'} <span class="num">${formatCost(spentOf[name][count - 1])}</span></span>`);
   const refKeys = reached.map(({ share }) => `<span><i class="lvl-${share === 0.75 ? 'hot' : 'critical'}"></i><span class="num">${formatPercent(share)}</span></span>`);
   const { cold } = tokens;
@@ -433,7 +450,10 @@ export function sessionChart({ context, tokens, cost }: Pick<SessionView, 'conte
       `<div data-part="bar-note" class="muted">${first > 1 ? `each bar averages ${first} model calls, in order` : 'one bar per model call, in order'}</div>` +
       // the box of the bar the crosshair is on, fixed here under the chart, with a hint while none is
       `<div data-part="readout" class="readout">${hover.boxes}<div data-part="readout-hint" class="muted">Point at a bar, or focus the chart and use ← and →, to read its values.</div></div>` +
-      `<div class="row key muted">${[...kinds, ...spent, ...refKeys].join('')}</div>${notes ? `<div class="row marks muted">${notes}</div>` : ''}${coldNote}`,
+      `<div class="row key muted"><b>Input tokens</b>${[...kinds, ...refKeys].join('')}</div>` +
+      `<div class="row key muted"><span><i class="k-output"></i><b>Output tokens</b></span></div>` +
+      (callScale || spent.length > 0 ? `<div class="row key muted"><b>Cost</b>${[...(callScale ? ['<span><i class="k-cost"></i>per call</span>'] : []), ...spent].join('')}</div>` : '') +
+      `${notes ? `<div class="row marks muted">${notes}</div>` : ''}${coldNote}`,
     ' session-chart',
   );
 }

@@ -80,7 +80,7 @@ test("Context band draws the window's lines it reaches", async () => {
   ]);
   assert.equal(parts(chart, 'data-ref', '0.75').length, 1);
   assert.equal(parts(chart, 'data-ref', '0.9').length, 1);
-  assert.match(keyText(chart), /75% 90%$/);
+  assert.match(keyText(chart), /75% 90%/);
 });
 
 test('Key names only the window lines the scale reaches', async () => {
@@ -98,7 +98,7 @@ test('Key names only the window lines the scale reaches', async () => {
     parts(chart, 'data-ref').map((line) => attr(line, 'data-ref')),
     ['0.75'],
   );
-  assert.match(keyText(chart), /75%$/);
+  assert.match(keyText(chart), /75%/);
   assert.doesNotMatch(keyText(chart), /90%/);
 });
 
