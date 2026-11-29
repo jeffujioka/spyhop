@@ -24,7 +24,7 @@ test('Four bands on one axis of model calls', async () => {
   });
 
   const chart = sessionChart(session);
-  assert.deepEqual(bandNames(chart), ['Context', 'Output', 'Cost per call', 'Cost so far']);
+  assert.deepEqual(bandNames(chart), ['Input tokens (context)', 'Output tokens', 'Cost per call', 'Cost so far']);
   assert.equal(parts(chart, 'data-chart').length, 1);
   const bars = barsOf(chart);
   assert.equal(bars.length, 3);
@@ -111,18 +111,21 @@ test('Compaction after the last bar', async () => {
   assert.equal(Number(attr(marks[0], 'x1')), 360);
 });
 
-test('Box gives the input tokens', async () => {
+test('Box groups input tokens, output tokens and cost', async () => {
   const session = await ompView({
     calls: [
-      { at: at('10:00'), read: 40_000, write: 10_000, uncached: 500, output: 10, context: 50_500 },
-      { at: at('10:01'), read: 41_000, write: 0, uncached: 500, output: 10, context: 41_500 },
+      { at: at('10:00'), read: 40_000, write: 10_000, uncached: 500, output: 10, cost: 0.2, context: 50_500 },
+      { at: at('10:01'), read: 41_000, write: 0, uncached: 500, output: 20, cost: 0.1, context: 41_500 },
     ],
   });
 
   const chart = sessionChart(session);
-  // the prompt tokens in all, the three kinds of them under it
-  assert.match(boxText(chart, 0), /^10:00 context 5% · 50,500 tokens input tokens 50,500 read from cache 40,000 written to cache 10,000 not cached 500 output 10 /);
-  assert.match(boxText(chart, 1), /input tokens 41,500 read from cache 41,000/);
+  // the input tokens in all, then the three kinds of them with their share of it, then the context
+  assert.equal(
+    boxText(chart, 0),
+    '10:00 Input tokens 50,500 read from cache 40,000 · 79% written to cache 10,000 · 20% not cached 500 · 1% context 5% · 50,500 tokens Output tokens 10 Cost this call $0.20 own turns so far $0.20 sub-agents so far $0.00 total so far $0.20',
+  );
+  assert.match(boxText(chart, 1), /Input tokens 41,500 read from cache 41,000 · 99% written to cache 0 · 0% not cached 500 · 1% context 4% · 41,500 tokens Output tokens 20 Cost this call \$0\.10/);
 });
 
 test('Boxes in a readout under the chart', async () => {
@@ -192,7 +195,7 @@ test('Span of grouped calls from the bar before', async () => {
   const chart = sessionChart(session, 100);
   assert.match(boxText(chart, 0), /^4 calls up to 10:03 · average per call /u);
   assert.match(boxText(chart, 1), /^4 calls between 10:03 and 10:07 · average per call /u);
-  assert.match(boxText(chart, 1), /read from cache 1,000 written to cache 0 not cached 0 output 10/);
+  assert.match(boxText(chart, 1), /Input tokens 1,000 read from cache 1,000 · 100% written to cache 0 · 0% not cached 0 · 0% context at the last call n\/a Output tokens 10 /);
 });
 
 test('Cost per call band', async () => {
@@ -243,10 +246,10 @@ test('Claude Code session draws no cost band', async () => {
   const session = await claudeView([0, 1, 2].map((i) => ({ at: at(`10:0${i}`), read: 1000, uncached: 100, output: 10 })));
 
   const chart = sessionChart(session);
-  assert.deepEqual(bandNames(chart), ['Context', 'Output']);
+  assert.deepEqual(bandNames(chart), ['Input tokens (context)', 'Output tokens']);
   assert.equal(parts(svgOf(chart), 'data-layer').length, 0);
   assert.equal(parts(chart, 'data-box').length, 3);
-  for (let i = 0; i < 3; i++) assert.match(boxText(chart, i), /cost per call n\/a/);
+  for (let i = 0; i < 3; i++) assert.match(boxText(chart, i), /this call n\/a/);
 });
 
 test('Bar without a logged cost', async () => {
@@ -263,7 +266,7 @@ test('Bar without a logged cost', async () => {
     bars.map((bar) => parts(bar, 'class').some((rect) => attr(rect, 'class') === 'k-cost')),
     [true, false, true],
   );
-  assert.match(boxText(chart, 1), /cost per call n\/a/);
+  assert.match(boxText(chart, 1), /this call n\/a/);
 });
 
 test("Cost so far without the sub-agents' series", async () => {
@@ -308,7 +311,7 @@ test('Title and key of the session chart', async () => {
   const chart = sessionChart(session);
   assert.match(text(parts(chart, 'class', 'row')[0]), /^Context, tokens and cost cache hit 60%$/);
   assert.equal(attr(parts(chart, 'data-part', 'plot')[0], 'aria-label'), 'Context, tokens and cost');
-  assert.equal(keyText(chart), 'read from cache written to cache not cached output cost per call own turns $0.70');
+  assert.equal(keyText(chart), 'Input tokens read from cache written to cache not cached Output tokens Cost per call own turns $0.70');
 });
 
 // Five omp model calls at 10:00 to 10:04, which read `reads[i]` tokens from the prompt cache and

@@ -155,14 +155,25 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
 }
 [data-part="bar-note"] { margin-top: 2px; }
 .cost-block > .headline > .num { font-size: 22px; font-weight: 650; }
-/* The session chart's box is its readout, fixed under the chart, in two columns of values: the
-   time across the top, then the values in pairs. The boxes of all its bars lie one over another
-   in one cell, hidden but for the one shown, so the readout is as high as the highest of them
-   and the card does not move when the pointer comes and goes. */
-.readout { position: relative; display: grid; margin-top: 6px; font-size: 11.5px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius); }
-.readout > [data-box] { grid-area: 1 / 1; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 2px 12px; padding: 6px 8px; visibility: hidden; }
+/* The session chart's box is its readout, fixed under the chart: the time across the top, then
+   its groups of values, the input tokens on the left and the output tokens and the cost on the
+   right (one under the other under 400 px), each group a title with its total over its rows,
+   each row a label and its value at the right. The boxes of all its bars lie one over another in
+   one cell, hidden but for the one shown, so the readout is as high as the highest of them and
+   the card does not move when the pointer comes and goes. */
+.readout { position: relative; display: grid; margin-top: 6px; font-size: 11px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius); }
+.readout > [data-box] { grid-area: 1 / 1; display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 8px 12px; padding: 8px 9px; visibility: hidden; }
 .readout > [data-box][data-on] { visibility: visible; }
-.readout > [data-box] > :first-child { grid-column: 1 / -1; margin-bottom: 2px; font-weight: 600; }
+.readout > [data-box] > :first-child { grid-column: 1 / -1; font-weight: 600; }
+.readout .group:nth-child(2) { grid-column: 1; grid-row: 2 / span 2; }
+.readout .group:nth-child(n + 3) { grid-column: 2; }
+.readout .group > div { display: flex; align-items: baseline; gap: 4px; padding: 1px 0; }
+.readout .group > div > .num:last-child { margin-left: auto; padding-left: 4px; font-size: 10.5px; text-align: right; }
+.readout .group > .title { margin-bottom: 2px; padding-bottom: 2px; border-bottom: 1px solid var(--orca-border); }
+@media (max-width: 24.9em) {
+  .readout > [data-box] { grid-template-columns: 1fr; }
+  .readout .group:nth-child(2), .readout .group:nth-child(n + 3) { grid-column: 1; grid-row: auto; }
+}
 .readout:has([data-box][data-on]) > [data-part="readout-hint"] { display: none; }
 [data-part="readout-hint"] { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 8px; text-align: center; }
 .box .head { margin-bottom: 4px; }

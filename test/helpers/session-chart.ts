@@ -42,5 +42,5 @@ export const bandLabels = (chart: string, band: string) =>
 // The text of the box of the bar `i`, as its crosshair's box shows it.
 export const boxText = (chart: string, i: number) => text(parts(chart, 'data-box')[i]);
 
-// The text of the key under the plot.
-export const keyText = (chart: string) => text(parts(chart, 'class', 'row key muted')[0]);
+// The text of the key under the plot, its rows one after another.
+export const keyText = (chart: string) => parts(chart, 'class', 'row key muted').map(text).join(' ');

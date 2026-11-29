@@ -90,7 +90,8 @@ export function shown(page: Page, chart: string): Promise<Shown> {
       boxes: [...holder.querySelectorAll('[data-box]')].filter(visible).map((box) => {
         const { left, right, top, bottom } = box.getBoundingClientRect();
         return {
-          lines: [...box.children].map((line) => line.textContent),
+          // as the page lays it out: the rows of a group on lines of their own, read as one line
+          lines: [...box.children].map((line) => (line as HTMLElement).innerText.replace(/\s+/g, ' ').trim()),
           half: right <= middle ? 'left' : left >= middle ? 'right' : 'both',
           top: top - area.top,
           bottom: bottom - area.top,

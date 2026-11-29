@@ -126,10 +126,10 @@ the screen opens. Figures shows:
   the cost without a model call, as opencode can, the card says how much. Then one plot of up to
   four bands, one under the other, on one axis of the session's model calls, one bar per call in
   their order:
-  - **Context**: each bar the prompt tokens of its call, stacked: read from the cache, written to
-    it and not cached. A compaction is a line across this band, before the first bar at or after
+  - **Input tokens (context)**: each bar the input tokens of its call, stacked: read from the
+    cache, written to it and not cached, so its height is the input tokens in all. A compaction is a line across this band, before the first bar at or after
     its time, with its time and its tokens before and after noted under the chart;
-  - **Output**: each bar the output tokens of its call;
+  - **Output tokens**: each bar the output tokens of its call;
   - **Cost per call**: each bar the cost of its call, drawn only when a call logged a cost;
   - **Cost so far**: a step line of what the session's own model calls and side calls had spent,
     and one of what its sub-agents had spent, by each bar, ending at what has been spent to date.
@@ -213,12 +213,14 @@ pointer leaves the chart. The burn rate chart's box, at the top of the chart in 
 is not in, gives the minute, the total cost per hour and each layer's. The session chart's line
 crosses all its bands, and its values are in a readout fixed under the chart, in two columns, which
 keeps its height so that the card does not move; until a bar is picked it says how to pick one. It
-gives, for the bar: its time, or for a bar of several calls how many and their span (`4 calls
+gives, for the bar, its time, or for a bar of several calls how many and their span (`4 calls
 between 12:01 and 12:09 · average per call`, the first bar's `4 calls up to 12:09 · average per
-call`); the context the harness logged after it, with its percent when there is a window; the input
-tokens in all, and the tokens read from the cache, written to it and not cached that make them up;
-the output tokens; the cost per call; and what the session had spent by then on its own turns
-and on its sub-agents, and their total. A value that cannot be read reads n/a. At the panel's
+call`), then three groups, the input tokens on the left and the output tokens and the cost on the
+right (one under the other under 400 px): the input tokens in all, with the tokens read from the
+cache, written to it and not cached that make them up, each with its share of them, and the context
+the harness logged after it, with its percent when there is a window; the output tokens; and the
+cost: of the call, and what the session had spent by then on its own turns and on its sub-agents,
+and their total. The key under the chart is in the same three groups. A value that cannot be read reads n/a. At the panel's
 narrowest, 300 px, the burn rate box stays within its chart and cuts a name over 12 characters
 short with `…`, the key keeping it whole.
 

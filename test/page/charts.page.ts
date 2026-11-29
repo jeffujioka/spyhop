@@ -128,21 +128,16 @@ test('Box of one model call', async () => {
   assert.deepEqual(crosshairs, [at('10:05')]);
   // a dot on each kind of token, on the output, on the cost of the call and on the own turns' line
   assert.equal(dots, 6);
+  // the time, then the input tokens with the three kinds of them and the context, the output
+  // tokens, and the cost
   assert.deepEqual(
     boxes.map(({ lines }) => lines),
     [
       [
         '10:05',
-        'context 5% · 50,500 tokens',
-        'input tokens 50,000',
-        'read from cache 40,000',
-        'written to cache 10,000',
-        'not cached 0',
-        'output 500',
-        'cost per call $0.20',
-        'own turns so far $0.30',
-        'sub-agents so far $0.00',
-        'total so far $0.30',
+        'Input tokens 50,000 read from cache 40,000 · 80% written to cache 10,000 · 20% not cached 0 · 0% context 5% · 50,500 tokens',
+        'Output tokens 500',
+        'Cost this call $0.20 own turns so far $0.30 sub-agents so far $0.00 total so far $0.30',
       ],
     ],
   );
@@ -161,16 +156,9 @@ test('Box of grouped model calls', async () => {
     [
       [
         '4 calls between 10:03 and 10:07 · average per call',
-        'context n/a',
-        'input tokens 1,000',
-        'read from cache 1,000',
-        'written to cache 0',
-        'not cached 0',
-        'output 10',
-        'cost per call n/a',
-        'own turns so far n/a',
-        'sub-agents so far n/a',
-        'total so far n/a',
+        'Input tokens 1,000 read from cache 1,000 · 100% written to cache 0 · 0% not cached 0 · 0% context at the last call n/a',
+        'Output tokens 10',
+        'Cost this call n/a own turns so far n/a sub-agents so far n/a total so far n/a',
       ],
     ],
   );
