@@ -105,6 +105,24 @@ export type Point = { t: number; n: number; read: number; write: number; uncache
 // sub-agent).
 export type SubAgentView = { name: string; kind: string; model: string; task: string; running: boolean | null; startMs: Num; endMs: Num; cost: Num };
 
+// The Trace of a session the history store keeps (src/history/store.ts): its axis, from its start
+// to its end (epoch ms); its lanes, each with its spans (`[start, end]`, epoch ms, oldest first)
+// and its total time, `subagents` the main agent's wait on its sub-agents; and its sub-agents,
+// each under the agent that started it (`depth` 0 for one the main agent started), with its
+// status as the harness logs it (`running` while it runs, n/a when not logged), its cost and its
+// times (n/a when not known).
+export type TraceView = {
+  startMs: number;
+  endMs: number;
+  lanes: { lane: 'thinking' | 'tools' | 'subagents' | 'developer'; totalMs: number; spans: [number, number][] }[];
+  agents: { name: string; status: string; cost: Num; startMs: Num; endMs: Num; depth: number }[];
+};
+
+// A session summary the history store keeps: its id (`<host>\0<harness>\0<main file or opencode
+// root id>`), title, repo, harness, Orca host (its key in the store), models, its cost and tokens
+// with its sub-agents', how long it ran and how many sub-agents it has.
+export type SessionSummary = { id: string; title: string; repo: string; harness: string; host: string; models: string[]; cost: Num; tokens: Num; durationMs: Num; subAgents: number };
+
 // One card's session as the session screen draws it (src/session-detail.ts). `linked`: whether
 // the card links to a session; `path`: its folder for reading. `figures`: the figures row, its
 // cost and tokens as the card's cost is summed, `subShare` the sub-agents' share of the cost (n/a
@@ -119,7 +137,9 @@ export type SubAgentView = { name: string; kind: string; model: string; task: st
 // `models`: the cost of the session and its sub-agents by model, each with what used it where the
 // harness says (Claude Code does not): the main agent, how many sub-agents, and the session's side
 // calls;
-// `session`: the Session section, `host` the Orca host's name when it is not this computer.
+// `session`: the Session section, `host` the Orca host's name when it is not this computer;
+// `trace`: the session's Trace when the request asks for it, null when it cannot be read, absent
+// when not asked for.
 export type SessionView = {
   card: CardView;
   linked: boolean;
@@ -141,6 +161,7 @@ export type SessionView = {
   tools: { calls: number; failed: number; byTool: { name: string; calls: number; failed: number }[] } | null;
   models: { by: 'cost'; rows: { model: string; main: boolean; subAgents: number; sideCalls: boolean; value: Num }[] };
   session: { startedMs: Num; thinking: string; latencyMs: Num; premium: Num; branch: string | null; remote: string | null; host: string | null };
+  trace?: TraceView | null;
 };
 
 // The session of the card a session request asks for, or null when Orca no longer lists its
@@ -159,10 +180,18 @@ export type RangePoint = { key: string; v: Num };
 // A row of a Spend tab's list: what it is of (a repo, a model, a harness) and its cost.
 export type SpendRow = { name: string; cost: Num };
 
+// A row of the Spend tab's costliest sessions: the session's id (`<host>\0<harness>\0<main file or
+// opencode root id>`), title, repo, harness, the Orca host's name and whole cost, with its
+// sub-agents'; `card`: the id of the Live card of the session, null for a past session, which has
+// none.
+export type CostlySession = { id: string; title: string; repo: string; harness: string; host: string; cost: Num; card: string | null };
+
 // The Spend tab of a range (src/history/views.ts), over every session the history store holds,
 // sub-agents included: its cost (n/a when a model call of it logged none), tokens and model calls,
 // and its cost by day or month, null for Day; its cost by repo, by model (with its provider where
-// the harness logs one) and by harness, each costliest first, a cost n/a last; the cost of omp's
+// the harness logs one) and by harness, each costliest first, a cost n/a last; `costliest`: the
+// COSTLIEST costliest sessions that logged a model call in the range, costliest first, a cost n/a
+// last; the cost of omp's
 // side calls; and where the cost comes from, the Copilot calls' cost from the Copilot price table
 // and the rest as the harnesses logged it (both n/a when the cost is). Every figure n/a, the lists
 // empty, no chart and no sources when the store cannot be opened.
@@ -174,6 +203,7 @@ export type SpendView = {
   byRepo: SpendRow[];
   byModel: SpendRow[];
   byHarness: SpendRow[];
+  costliest: CostlySession[];
   sideCost: Num;
   sources: { copilot: Num; logged: Num } | null;
 };
@@ -188,6 +218,11 @@ export type ReadProgress = { host: string; harness: string; share: number };
 // a host and harness never read through, else null; `request`: the panel's number of the request.
 export type RangeAnswer = { request: number; tab: RangeTab; range: Range; spend: SpendView | null; notRead: string[]; progress: ReadProgress | null };
 
+// A past session, one with no Live card: what the history store keeps of it, its summary and its
+// Trace (null when it has none), or null when the store keeps none. `request`: the panel's number
+// of the request.
+export type PastAnswer = { request: number; past: { summary: SessionSummary; trace: TraceView | null } | null };
+
 declare module 'orca' {
   interface PluginRequests {
     /** The fleet of the Orca agents' cards on every Orca host, built once per request.
@@ -195,11 +230,15 @@ declare module 'orca' {
      *  (`spyhop.group`). */
     'spyhop.fleet': { input: { request: number }; output: FleetAnswer };
     /** The session of one card, built as the fleet is, which posts nothing. `request`: the
-     *  panel's number of the request; `card`: the card's id. */
-    'spyhop.session': { input: { request: number; card: string }; output: SessionAnswer };
+     *  panel's number of the request; `card`: the card's id; `trace`: whether to answer the
+     *  session's Trace too, its session file brought up to date in the history store first. */
+    'spyhop.session': { input: { request: number; card: string; trace?: boolean }; output: SessionAnswer };
     /** The range tab `tab` over `range`, from the history store as it is now. `request`: the
      *  panel's number of the request. */
     'spyhop.range': { input: { request: number; tab: RangeTab; range: Range }; output: RangeAnswer };
+    /** The summary and Trace of the session `session` (its id), from the history store as it is
+     *  now, whatever the harness has deleted since. `request`: the panel's number of the request. */
+    'spyhop.past': { input: { request: number; session: string }; output: PastAnswer };
     /** Focuses the pane in this computer's Orca window; `focused` false when it could not, the
      *  reason in the worker's log. */
     'spyhop.focus': { input: Pane; output: { focused: boolean } };
