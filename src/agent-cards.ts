@@ -33,22 +33,31 @@ export type OrcaAgent = {
 };
 
 // The series and tallies a provider's fold keeps over a whole session file (src/core/series.js):
-// the bounded series of model calls, the compactions with their tokens before and after (null:
+// the bounded series of model calls, and of side calls (`sides`, omp's; none for another
+// harness), the compactions with their tokens before and after (null:
 // not logged), the cold starts, the tool calls by tool and the cost (null: not logged) and
-// tokens by model, the agent kind and the model a sub-agent's transcript records of itself
-// (null: none recorded), the times of the file's first and last entry (null: none), and the sums
-// of its newest minutes (a Minute of src/core/series.js each, oldest first).
+// tokens by model, with whether the file's own model calls (`main`) and its side calls (`side`)
+// used it (omp's; another harness's are its own model calls'), the agent kind and the model a
+// sub-agent's transcript records of itself (null: none recorded), the times of the file's first
+// and last entry (null: none), the sums of its newest minutes (a Minute of src/core/series.js
+// each, oldest first), Claude Code's cost, USD, by model of its newest `cost-state` that gives
+// one, its sub-agents' included (`costs`; null: none; another harness has none), and the part of
+// the file's cost of its Copilot calls, priced from the Copilot price table (`copilotUsd`; omp's
+// and opencode's, another harness has none).
 export type SessionSeries = {
   points: Point[];
+  sides: Point[];
   marks: { t: number; before: number | null; after: number | null }[];
   cold: { count: number; tokens: number; cost: number | null };
   tools: Record<string, { calls: number; failed: number }>;
-  models: Record<string, { cost: number | null; tokens: number }>;
+  models: Record<string, { cost: number | null; tokens: number; main?: boolean; side?: boolean }>;
   kind: string | null;
   model: string | null;
   start: number | null;
   end: number | null;
   minutes: Minute[];
+  costs?: Record<string, number> | null;
+  copilotUsd?: number;
 };
 
 // The model calls of one epoch minute `m` (src/core/series.js): their cost (null once one logged
@@ -138,7 +147,7 @@ export function sameButStates(before: OrcaAgent[], agents: OrcaAgent[]) {
 // without a provider is named as Orca names it. Orca lists opencode's agents as `opencode` or,
 // since opencode's current tables, `opencode2`: both are opencode's.
 const PROVIDERS: Record<string, string> = { omp: 'omp', claude: 'claude-code', opencode: 'opencode', opencode2: 'opencode' };
-const HARNESS_NAMES: Record<string, string> = { omp: 'omp', claude: 'Claude Code', opencode: 'opencode', opencode2: 'opencode' };
+export const HARNESS_NAMES: Record<string, string> = { omp: 'omp', claude: 'Claude Code', opencode: 'opencode', opencode2: 'opencode' };
 
 type Machine = string | null;
 

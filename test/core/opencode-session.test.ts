@@ -118,6 +118,18 @@ describe('opencode session', () => {
     expect(empty.autocompactions).toBe(0);
   });
 
+  // A guard of the aborted call, no scenario of the spec: a legacy session (no total of its own)
+  // whose only Copilot message sent nothing spent nothing, so it costs 0, not n/a.
+  test('a legacy session whose Copilot calls were all aborted costs nothing', () => {
+    const rows = [
+      { id: 'u', role: 'user', created: 0 },
+      { id: 'a', role: 'assistant', parentId: 'u', created: 1000, completed: 3000, providerId: 'github-copilot', modelId: 'kimi-k3', cost: 0, total: 0, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+    ];
+    const stats = readStats('opencode', { messages: rows, compactions: null, loggedCost: null }, 5000);
+
+    expect(stats.costUsd).toBe(0);
+  });
+
   test('current rows give the same figures as legacy rows', async () => {
     const home = tempHome();
     opencodeDatabase(home, 'current');
@@ -153,8 +165,8 @@ describe('opencode session', () => {
     ]);
     expect(current.detail.marks).toEqual([{ t: T0 + 61000, before: null, after: null }]);
     expect(current.detail.tools).toEqual({ bash: { calls: 3, failed: 1 }, read: { calls: 1, failed: 0 } });
-    expect(Object.keys(current.detail.models)).toEqual(['claude-haiku-5.5', 'model-c']);
-    expect(current.detail.models['claude-haiku-5.5'].tokens).toBe(960 + 950);
+    expect(Object.keys(current.detail.models)).toEqual(['p/claude-haiku-5.5', 'p/model-c']);
+    expect(current.detail.models['p/claude-haiku-5.5'].tokens).toBe(960 + 950);
     expect(current.detail.cold).toEqual({ count: 1, tokens: 0, cost: null });
     expect([current.detail.start - T0, current.detail.end - T0]).toEqual([0, 130000]);
 

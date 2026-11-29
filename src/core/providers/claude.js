@@ -9,16 +9,21 @@
 // Pure: no Orca API, no file access, no runtime-specific API. `input` is the jsonl text of the
 // session or `{ text, sources, state }` (see `claudeProvider`).
 //
-// Structure as in omp.js: the session totals come from an accumulator, `fold(state, entries)`,
-// that the caller can build in pieces over a file larger than the tail window; each entry of
-// `TOTALS` is a function `(state) => partial stats`. The figures about the end of the file come
-// from the text (the tail), which `parseTail` turns into one `session` value; each entry of
-// `LATEST` is a function `(session, now) => partial stats`. Beside the stats, `detailOf(state)`
-// gives the series of the whole file (src/core/series.js), from the same state.
+// Structure as in omp.js: the session totals come from an accumulator,
+// `fold(state, entries, opts)`, that the caller can build in pieces over a file larger than the
+// tail window; each entry of `TOTALS` is a function `(state) => partial stats`. The figures about
+// the end of the file come from the text (the tail), which `parseTail` turns into one `session`
+// value; each entry of `LATEST` is a function `(session, now) => partial stats`. Beside the
+// stats, `detailOf(state)` gives the series of the whole file (src/core/series.js), from the same
+// state. Asked with `{ insights: true }` when the state starts, `fold` also notes in the state's
+// daily lines (src/core/insights.js) each response that logs its model, at no cost, and what each
+// `cost-state` adds to each model's cost (see `noteCostState`).
 
 import { add, parseEntries, tally } from './jsonl.js';
 import { burnRate, cacheRate, isNumber, tokenCount, wholeSession } from './shared.js';
 import { addCall, addMinute, detailOf, entryOf, newSeries, pushRecent, retractLastCall, toolAnswered, toolCalled } from '../series.js';
+import { newInsights, noteCall, noteCost } from '../insights.js';
+import { absoluteFolder } from './session-files.js';
 
 // A user entry that carries a tool's result continues a turn; any other (not meta) one starts it.
 const isPrompt = ({ message, isMeta }) =>
@@ -39,8 +44,8 @@ function responseTokens(m) {
   return counts.every(isNumber) ? counts.reduce((a, b) => a + b, 0) : undefined;
 }
 
-// A fresh accumulator.
-function emptyState() {
+// A fresh accumulator, with daily lines when `opts.insights`.
+function emptyState(opts) {
   return {
     // timestamps (epoch ms) of the first and the latest user or assistant entry
     firstMessage: undefined,
@@ -64,8 +69,12 @@ function emptyState() {
     // responses that logged a cache read, and those whose cache read was above 0
     cacheReads: tally(),
     cacheHits: tally(),
-    // the latest `cost-state` entry: { usd, stale }, stale once a response came after it
+    // the latest `cost-state` entry: { usd, stale, models }, stale once a response came after it;
+    // `models` the cost, USD, by model of the latest one that gives it, its sub-agents' included
     logged: undefined,
+    // the cost, USD, by model of the latest `cost-state` whose cost the daily lines noted (see
+    // `noteCostState`)
+    noted: undefined,
     compactions: 0,
     // a `compact_boundary` whose trigger is neither `manual` nor `auto` was seen: it may be an
     // automatic compaction under a name this reader does not know, so the count is unknown
@@ -89,6 +98,11 @@ function emptyState() {
     models: {},
     minutes: [],
     last: undefined,
+    // the folder of the first entry that records an absolute one (see `absoluteFolder`), null
+    // before one
+    cwd: null,
+    // the daily lines (src/core/insights.js), when asked for when the state starts; else null
+    insights: opts?.insights ? newInsights() : null,
   };
 }
 
@@ -109,9 +123,18 @@ function credit(state, parts, sign) {
   for (const [key, value] of Object.entries(parts)) add(state[key], value, sign);
 }
 
+// The daily lines' name of the Claude model `name`: a transcript logs a model's id, which may end
+// in a date (`claude-haiku-4-5-20251001`), and a `cost-state` keys it with a provider before it
+// (`anthropic.`) or a context size after it (`[1m]`); each is dropped, so one model is one line.
+const lineModel = (name) =>
+  name
+    .replace(/^anthropic\./, '')
+    .replace(/\[[^\]]*\]$/, '')
+    .replace(/-\d{8}$/, '');
+
 // Counts the response `last` (`{ id, call, cold, model, tokens }`) in the calls, the series, the
-// minutes, the cold starts and the tokens by model; `sign` -1 takes it back out, which only the
-// newest one can.
+// minutes, the cold starts, the tokens by model and, when it logs its model, the daily lines, at
+// no cost; `sign` -1 takes it back out, which only the newest one can.
 function count(state, last, sign) {
   if (sign > 0) addCall(state.series, last.call);
   else retractLastCall(state.series, last.call);
@@ -122,14 +145,30 @@ function count(state, last, sign) {
     state.cold.tokens += sign * last.call.write;
   }
   if (last.model !== null) entryOf(state.models, last.model, () => ({ cost: null, tokens: 0 })).tokens += sign * last.tokens;
+  if (state.insights && last.model !== null) noteCall(state.insights, { ...last.call, end: last.call.t, model: lineModel(last.model), tokens: last.tokens, cost: 0 }, sign);
+}
+
+// Notes in the daily lines what the `cost-state` that gives `models` (see `costByModel`) adds to
+// each model's cost: its cost less that of the previous `cost-state` the daily lines noted (0
+// without one). A cost below the one before starts the session's cost again (a restart), so the
+// `cost-state`'s costs are noted whole and no day is negative. A `cost-state` has no timestamp, so
+// it counts on the day of the entry before it; one before any dated entry notes nothing, and the
+// next one that does notes its cost.
+function noteCostState(s, models) {
+  if (!s.insights || !isNumber(s.lastEntry)) return;
+  const before = s.noted ?? {};
+  const restart = Object.entries(models).some(([model, usd]) => usd < (before[model] ?? 0));
+  for (const [model, usd] of Object.entries(models)) noteCost(s.insights, s.lastEntry, lineModel(model), restart ? usd : usd - (before[model] ?? 0));
+  s.noted = models;
 }
 
 // Adds `entries` (in file order, after those already in `state`) to `state`, which it changes
-// and returns; without a `state` it starts a new one.
-function fold(state, entries) {
-  const s = state ?? emptyState();
+// and returns; without a `state` it starts a new one, with daily lines when `opts.insights`.
+function fold(state, entries, opts) {
+  const s = state ?? emptyState(opts);
   for (const entry of entries) {
     const { message } = entry;
+    s.cwd ??= absoluteFolder(entry.cwd);
     const time = Date.parse(entry.timestamp);
     if (isNumber(time)) {
       s.firstEntry ??= time;
@@ -186,7 +225,9 @@ function fold(state, entries) {
         }
       }
     } else if (entry.type === 'cost-state') {
-      s.logged = { usd: entry.totalCostUSD, stale: false };
+      const models = costByModel(entry.modelUsage);
+      if (models) noteCostState(s, models);
+      s.logged = { usd: entry.totalCostUSD, stale: false, models: models ?? s.logged?.models };
     } else if (entry.type === 'system' && entry.subtype === 'compact_boundary') {
       const { trigger, preTokens, postTokens } = entry.compactMetadata ?? {};
       if (trigger === 'auto') s.compactions += 1;
@@ -296,6 +337,15 @@ function cost({ logged }) {
   return logged && !logged.stale && isNumber(logged.usd) ? { costUsd: logged.usd } : {};
 }
 
+// The cost, USD, a `cost-state`'s `modelUsage` gives each model (`modelUsage[model].costUSD`,
+// where it is a number); undefined when it gives none. A fold replaces it whole, never changes it,
+// so the `detail` of `readStats` holds it as it is.
+function costByModel(modelUsage) {
+  if (!modelUsage || typeof modelUsage !== 'object') return undefined;
+  const costs = Object.entries(modelUsage).flatMap(([model, usage]) => (isNumber(usage?.costUSD) ? [[model, usage.costUSD]] : []));
+  return costs.length > 0 ? Object.fromEntries(costs) : undefined;
+}
+
 // Token burn from the session's own duration and token figures. A cost per hour would divide
 // a total logged at save time by the time read here, so there is none.
 const burn = (state) => burnRate({ ...duration(state), ...tokens(state) });
@@ -338,7 +388,7 @@ export const claudeProvider = {
       ...(total ? TOTALS.map((figure) => figure(total)) : []),
       ...(total ? [autocompactions(total, whole), wholeSession(total, whole)] : []),
       ...LATEST.map((figure) => figure(tail, now)),
-      { detail: total && whole ? detailOf(total) : null },
+      { detail: total && whole ? { ...detailOf(total), costs: total.logged?.models ?? null } : null },
     );
   },
 };
