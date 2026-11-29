@@ -23,7 +23,7 @@ import { SUBAGENT_READS_PER_REFRESH } from '../../src/core/providers/session-fil
 import { createLive, type Drawing, type Frame, type Live } from '../../src/live/controller.ts';
 import { fleetScreen } from '../../src/live/fleet.ts';
 import { sessionScreen } from '../../src/live/session.ts';
-import type { CardView, FleetAnswer, SessionAnswer } from '../../src/protocol.ts';
+import type { CardView, FleetAnswer, Range, RangeTab, SessionAnswer } from '../../src/protocol.ts';
 import * as workerModule from '../../src/worker.ts';
 import { NOW, ompSessionDir, sqlText, subAgentFile, workspace } from './agent-cards.ts';
 import { atTestEnd, setEnv, useTempHome } from './env.ts';
@@ -55,20 +55,27 @@ atTestEnd(async () => {
   }
 });
 
-// What a test may give `fleetOf` and `sessionOf`: `prepare` runs first with the home, to put files
-// under it; `now`: the mock clock's time, NOW when not given; `homes` and `orca` go to the
-// stand-ins (test/helpers/stand-ins.ts), so that a test may list and reach another Orca host.
-type Mounting = { prepare?: (home: string) => void; now?: number; homes?: Record<string, string>; orca?: Record<string, string> };
+// What a test may give `fleetOf`, `sessionOf` and `rangeOf` (test/helpers/history.ts): `prepare`
+// runs first with the home, to put files under it; `now`: the mock clock's time, NOW when not
+// given; `homes` and `orca` go to the stand-ins (test/helpers/stand-ins.ts), so that a test may
+// list and reach another Orca host.
+export type Mounting = { prepare?: (home: string) => void; now?: number; homes?: Record<string, string>; orca?: Record<string, string> };
 
-// The real worker mounted on this computer's Orca host with `workspaces`, and its fleet answer.
-async function mountedFleet(workspaces: HostWorkspace[], { prepare, now = NOW, homes = {}, orca = {} }: Mounting) {
+// The real worker mounted on this computer's Orca host with `workspaces`, and its home.
+export async function mountOn(workspaces: HostWorkspace[], { prepare, now = NOW, homes = {}, orca = {} }: Mounting) {
   setEnv('TZ', 'UTC');
   mock.timers.enable({ apis: ['Date'], now });
   const home = useTempHome();
   prepare?.(home);
   standIns({ homes, orca });
   worker = await mountWorker(workerModule, { host: orcaHost(home, { workspaces }) });
-  return { mounted: worker, fleet: (await worker.request('spyhop.fleet', { request: 1 })) as FleetAnswer };
+  return { home, mounted: worker };
+}
+
+// The real worker mounted on this computer's Orca host with `workspaces`, and its fleet answer.
+async function mountedFleet(workspaces: HostWorkspace[], mounting: Mounting) {
+  const { mounted } = await mountOn(workspaces, mounting);
+  return { mounted, fleet: (await mounted.request('spyhop.fleet', { request: 1 })) as FleetAnswer };
 }
 
 // The fleet the worker answers on this computer's Orca host with `workspaces`, and the fleet
@@ -124,7 +131,8 @@ type LiveOptions = {
 // `html()`: what the panel drew last; `requests(name)`: how many requests `name` it has started;
 // `settled(name)`: how many of them were answered or failed, counted before the panel takes the
 // answer, so that the panel has taken it by the next turn of the event loop; `calls`: the
-// stand-ins' calls.
+// stand-ins' calls; `openTab(tab, range)`: presses the range tab `tab` and then, when given, the
+// range `range`, and waits for the tab drawn from its answer.
 export async function openLive(workspaces: HostWorkspace[], { homes = {}, orca = {}, held = [], prepare, storage, onDraw }: LiveOptions = {}) {
   setEnv('TZ', 'UTC');
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW });
@@ -145,13 +153,14 @@ export async function openLive(workspaces: HostWorkspace[], { homes = {}, orca =
     });
   }) as Frame['plugin']['request'];
   let drawn = '';
-  live = createLive({ ...frame, plugin: { ...frame.plugin, request } }, (html, drawing) => {
+  const panel = createLive({ ...frame, plugin: { ...frame.plugin, request } }, (html, drawing) => {
     drawn = html;
     onDraw?.(html, drawing);
   });
-  live.show(true);
+  live = panel;
+  panel.show(true);
   return {
-    live,
+    live: panel,
     html: () => drawn,
     worker,
     host,
@@ -159,6 +168,11 @@ export async function openLive(workspaces: HostWorkspace[], { homes = {}, orca =
     calls,
     requests: (name: string) => started.get(name) ?? 0,
     settled: (name: string) => ended.get(name) ?? 0,
+    async openTab(tab: RangeTab, range?: Range) {
+      panel.press(`tab:${tab}`);
+      if (range) panel.press(`range:${range}`);
+      await until(() => attr(drawn, 'data-screen') === 'range' && parts(drawn, 'data-part', 'loading').length === 0);
+    },
   };
 }
 
