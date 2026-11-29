@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # The frame check of the Live panel: runs the plugin of this folder in the Orca app on this
 # computer, as the dev plugin `local.spyhop`, and stops at the first step that fails, with the
-# step's answer on stderr. It validates the folder, records `orca plugin check`, loads the folder
-# with `orca plugin dev watch` (stopped when the script exits), restarts its worker, opens the
-# panel, asks the worker
-# for the fleet, then for the session of each of its cards, waits for a catch-up of the dev
-# plugin's own to end on the history store, asks the worker for the Spend tab over a day and a
-# year, checks every answer's
-# bounds, shoots the fleet screen 300 and 420 pixels wide in Orca's dark and light themes, keeping
-# each PNG, and reads the logs. The themes take effect only while Orca's window is hidden or
-# minimized.
+# step's answer on stderr. In order, it validates the folder, records `orca plugin check`, loads
+# the folder with `orca plugin dev watch` (stopped when the script exits), restarts its worker,
+# opens the panel (once more after another restart when the first open fails with Orca's
+# `changed or was disabled during activation`), asks the worker for the fleet, then for the session
+# of each of its cards, waits for a catch-up of the dev plugin's own to end on the history store,
+# asks for the Trace of each card (a card whose session is not linked has none and is passed over),
+# for the Spend tab over a day and a year and for the Cache and Health tabs over a week and a year,
+# checks every answer's bounds (a host `notRead` that the fleet reaches, one with a card in the
+# fleet answer, fails; any other is printed), shoots the fleet screen 300 and 420 pixels wide in
+# Orca's dark and light themes, keeping each PNG, and reads the logs. The themes take effect only
+# while Orca's window is hidden or minimized. The shots show the Live screen only: an html panel
+# takes no `--act`, so no shot can press another tab, and the other tabs are read through the page
+# tests and by eye.
 # `plugin check` lists no HTML panel and `plugin shot --scenario` refuses one (Orca 1.4.273), so
 # the live shot of the dev plugin is the frame check and `plugin check` is only recorded.
 # Usage: bash scripts/frame-check.sh [--dry-run]; --dry-run prints each `orca` command line and
@@ -29,6 +33,10 @@ SHOTS=.orca/shots
 MAX_ANSWER_BYTES=1048576
 # The most points a series of a session answer holds (SERIES_POINTS, spec D45).
 SERIES_POINTS=120
+# The most spans a lane of a Trace holds (TRACE_SPANS, src/core/trace.js).
+TRACE_SPANS=240
+# The points of a Year chart: the 12 calendar months that end with this month.
+YEAR_POINTS=12
 # The refreshes within which every sub-agent of a session is read, at 16 a refresh.
 READ_REFRESHES=30
 # A little over the panel's refresh period of 2 s.
@@ -37,9 +45,10 @@ REFRESH_WAIT=3
 STORE=$HOME/.local/state/spyhop/insights.db
 # The most a catch-up takes, in seconds, whether the store is missing or filled: a store left by a
 # re-read of the history or a change of its host keys is read again from every Orca host whole,
-# which took about 16 minutes on the Mac this was built on (README, Refresh). The wait ends once
-# the meta `catch-ups` grows, so the bound only caps a catch-up that never ends.
-CATCH_UP_WAIT=1800
+# which took about 24 minutes on the Mac this was built on after a version change (1,450 s for the
+# whole check; README, Refresh). The bound of an hour stays well above that. The wait ends once the
+# meta `catch-ups` grows, so the bound only caps a catch-up that never ends.
+CATCH_UP_WAIT=3600
 
 work=$(mktemp -d)
 watch=
@@ -149,9 +158,27 @@ fi
 # A watch of a folder that is already loaded, as after `orca plugin dev load .`, keeps its worker
 # running, which then starts no catch-up for up to 15 minutes: the worker is stopped, so that the
 # next request starts it fresh, with a catch-up of its own.
+# The first activation of the folder after a change can end with Orca flagging the plugin `errored`
+# ("changed or was disabled during activation") a couple of seconds after the watch prints
+# `running`; a restart clears it. So the panel is opened again after one more restart when its
+# first open fails with that message; any other failure, or a second one, ends the check.
+open_panel() {
+  printf '+ %s %s\n' "$ORCA" "plugin open $KEY --panel spyhop"
+  [ -n "$dry" ] || "$ORCA" plugin open "$KEY" --panel spyhop > "$work/open.txt" 2>&1
+}
 run "$work/restart.json" plugin restart "$KEY" --json
-
-run "$work/open.txt" plugin open "$KEY" --panel spyhop
+status=0
+open_panel || status=$?
+if [ "$status" != 0 ] && grep -q 'changed or was disabled during activation' "$work/open.txt"; then
+  echo 'frame check: the plugin was errored by its first activation; restarting it once'
+  run "$work/restart.json" plugin restart "$KEY" --json
+  status=0
+  open_panel || status=$?
+fi
+if [ "$status" != 0 ]; then
+  cat "$work/open.txt" >&2
+  exit 1
+fi
 
 # A shot settles once the panel's page has loaded, not once the worker has answered, and no answer
 # of Orca's tells what the page shows: so the worker answers the fleet first, which on a fresh
@@ -160,6 +187,35 @@ run "$work/open.txt" plugin open "$KEY" --panel spyhop
 run "$work/fleet.json" plugin dev request . spyhop.fleet --data '{"request":1}' --json
 [ -n "$dry" ] || expect "Buffer.byteLength(JSON.stringify(a.result.result)) < $MAX_ANSWER_BYTES && Array.isArray(a.result.result.groups) && typeof a.result.result.burn === 'object' && a.result.result.burn !== null && Array.isArray(a.result.result.attention)" \
   "the fleet answer is not under $MAX_ANSWER_BYTES bytes with groups, burn and attention" "$work/fleet.json"
+
+# Whether the fleet still lists the card whose request data is `$1`: one more request of the fleet.
+listed() {
+  run "$work/listed.json" plugin dev request . spyhop.fleet --data '{"request":3}' --json
+  holds "$work/listed.json" "a.result.result.groups.some((group) => group.cards.some((card) => card.id === ($1).card))"
+}
+
+# Fails, as `expect` does, when the answer of the tab `$1` over the range `$2`, in "$work/range.json",
+# lists in `notRead` an Orca host the fleet reaches, one with a card in the fleet answer; prints any
+# other host not read. A group of the fleet answer is named as Orca names its host, as `notRead` is.
+not_read() {
+  hosts=$(node -e '
+    const read = (file) => JSON.parse(require("fs").readFileSync(file, "utf8")).result.result;
+    const reached = new Set(read(process.argv[1]).groups.filter((group) => group.cards.length > 0).map((group) => group.name));
+    for (const host of read(process.argv[2]).notRead) console.log(`${reached.has(host) ? "reached" : "other"} ${host}`);
+  ' "$work/fleet.json" "$work/range.json")
+  [ -n "$hosts" ] || return 0
+  while IFS= read -r line; do
+    host=${line#* }
+    if [ "${line%% *}" = reached ]; then
+      echo "frame check: the $1 answer over a $2 leaves $host, a host the fleet reaches, not read" >&2
+      cat "$work/range.json" >&2
+      exit 1
+    fi
+    echo "frame check: not read, not reached by the fleet: $host"
+  done <<EOF
+$hosts
+EOF
+}
 
 # The session of every card of the fleet, each request one refresh of the worker: each answer is
 # under Orca's limit with series of at most SERIES_POINTS points, and the card's `reading` is null
@@ -183,8 +239,7 @@ while IFS= read -r card <&3; do
     # The worker answers `session: null` once Orca no longer lists the card's agent: a card that
     # left during the check is passed over, and only one the fleet still lists fails.
     if holds "$work/session.json" 'a.result.result.session === null'; then
-      run "$work/listed.json" plugin dev request . spyhop.fleet --data '{"request":3}' --json
-      if holds "$work/listed.json" "a.result.result.groups.some((group) => group.cards.some((card) => card.id === ($data).card))"; then
+      if listed "$data"; then
         echo "frame check: the session answer of $card is null while the fleet still lists it" >&2
         cat "$work/session.json" >&2
         exit 1
@@ -226,10 +281,53 @@ if [ -z "$dry" ]; then
     sleep 1
   done
 fi
+# The Trace of each card, asked after the catch-up wait, as the Trace reads the history store: under
+# Orca's limit, every lane of at most TRACE_SPANS spans (src/core/trace.js). A card whose session is
+# not linked has no history, so no Trace, and is passed over; a linked card the fleet still lists
+# must have a Trace; one that left Orca is passed over.
+while IFS= read -r card <&3; do
+  [ -n "$card" ] || continue
+  trace=$(node -e 'console.log(JSON.stringify({ request: 4, card: JSON.parse(process.argv[1]), trace: true }))' "$card")
+  run "$work/trace.json" plugin dev request . spyhop.session --data "$trace" --json
+  [ -z "$dry" ] || continue
+  if holds "$work/trace.json" 'a.result.result.session?.linked === false'; then
+    echo "frame check: $card is not linked; its Trace is not checked"
+    continue
+  fi
+  if holds "$work/trace.json" 'a.result.result.session?.trace == null'; then
+    if listed "$trace"; then
+      echo "frame check: the Trace answer of $card has no trace while the fleet still lists it" >&2
+      cat "$work/trace.json" >&2
+      exit 1
+    fi
+    echo "frame check: $card left Orca during the check; its Trace is not checked"
+    continue
+  fi
+  expect "Buffer.byteLength(JSON.stringify(a.result.result)) < $MAX_ANSWER_BYTES && a.result.result.session.trace.lanes.every((lane) => lane.spans.length <= $TRACE_SPANS)" \
+    "the Trace answer of $card is not under $MAX_ANSWER_BYTES bytes with lanes of at most $TRACE_SPANS spans" "$work/trace.json"
+done 3<<EOF
+$cards
+EOF
 for range in day year; do
   run "$work/range.json" plugin dev request . spyhop.range --data "{\"request\":3,\"tab\":\"spend\",\"range\":\"$range\"}" --json
   [ -n "$dry" ] || expect "Buffer.byteLength(JSON.stringify(a.result.result)) < $MAX_ANSWER_BYTES && (typeof a.result.result.spend.cost === 'number' || a.result.result.spend.cost === 'n/a')" \
     "the Spend answer over a $range is not under $MAX_ANSWER_BYTES bytes with a cost that is a number or n/a" "$work/range.json"
+  [ -n "$dry" ] || [ "$range" != year ] || expect "a.result.result.spend.chart?.length === $YEAR_POINTS" \
+    "the Spend chart over a year does not hold $YEAR_POINTS points" "$work/range.json"
+done
+# The Cache and Health tabs over a week and a year: each answer is under Orca's limit with its
+# tab's view an object and, over a year, the Cache chart of YEAR_POINTS points (the Health tab has
+# no chart). A host in `notRead` that the fleet reaches, one with a card in the fleet answer,
+# fails; any other is printed and passes.
+for tab in cache health; do
+  for range in week year; do
+    run "$work/range.json" plugin dev request . spyhop.range --data "{\"request\":3,\"tab\":\"$tab\",\"range\":\"$range\"}" --json
+    [ -n "$dry" ] || expect "Buffer.byteLength(JSON.stringify(a.result.result)) < $MAX_ANSWER_BYTES && typeof a.result.result.$tab === 'object' && a.result.result.$tab !== null && Array.isArray(a.result.result.notRead)" \
+      "the $tab answer over a $range is not under $MAX_ANSWER_BYTES bytes with a $tab object and a list of hosts not read" "$work/range.json"
+    [ -n "$dry" ] || not_read "$tab" "$range"
+    [ -n "$dry" ] || [ "$tab" != cache ] || [ "$range" != year ] || expect "a.result.result.cache.chart?.length === $YEAR_POINTS" \
+      "the Cache chart over a year does not hold $YEAR_POINTS points" "$work/range.json"
+  done
 done
 printf '+ test -s %s\n' "$STORE"
 [ -n "$dry" ] || test -s "$STORE" || { echo "frame check: the history store $STORE is missing or empty" >&2; exit 1; }

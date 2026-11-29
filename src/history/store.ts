@@ -41,8 +41,8 @@ export const STORE_FILE = '.local/state/spyhop/insights.db';
 // when only the insights a fold keeps for the store change (3: the Trace lanes; 4: another Orca
 // host's rows keyed by its machine; 5: the session summaries and sub-agent rows; 6: the miss
 // causes, returns and compactions of the Cache tab; 7: the Health tab's failures, retries, cut
-// output, thinking tokens and reply times).
-export const HISTORY_VERSION = 7;
+// output, thinking tokens and reply times; 8: the Copilot cost of a `-1m` model priced as its model).
+export const HISTORY_VERSION = 8;
 
 export type FileRow = { id: number; host: string; harness: string; path: string; pos: number; size: number; mtimeMs: number; version: number; state: unknown };
 
