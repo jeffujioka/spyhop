@@ -23,10 +23,10 @@ const answeredUpToFleet = (fleet: unknown) => ({
   'plugin dev request . spyhop.fleet --data {"request":1} --json': answer({ result: fleet }),
 });
 
-// A fleet answer with one group of the cards `ids`.
-const fleetListing = (ids: string[]) => ({
+// A fleet answer with one group, named `name` as Orca names its host, of the cards `ids`.
+const fleetListing = (ids: string[], name = 'local') => ({
   request: 1,
-  groups: [{ id: 'local', name: 'local', count: ids.length, cards: ids.map((id) => ({ id })) }],
+  groups: [{ id: 'local', name, count: ids.length, cards: ids.map((id) => ({ id })) }],
   counts: {},
   burn: {},
   attention: [],
@@ -43,19 +43,34 @@ function frameCheck() {
 
 const RESTART = 'plugin restart local.spyhop --json';
 
-// Every step of a whole run answered as Orca does, a fleet without cards, a shot as the PNG
-// `png` and the log lines `lines`.
-function wholeRun(png: string, lines: string[]) {
+// Every step of a whole run answered as Orca does, a fleet with the card `c1`, a shot as the PNG
+// `png` and the log lines `lines`; `over` replaces answers, by command line.
+const RANGE = (tab: string, range: string) => `plugin dev request . spyhop.range --data {"request":3,"tab":"${tab}","range":"${range}"} --json`;
+const SESSION = (data: string) => `plugin dev request . spyhop.session --data ${data} --json`;
+const SESSION_C1 = SESSION('{"request":2,"card":"c1"}');
+const FLEET_AGAIN = 'plugin dev request . spyhop.fleet --data {"request":3} --json';
+const fleetOf = (host: string) => ({ 'plugin dev request . spyhop.fleet --data {"request":1} --json': answer({ result: fleetListing(['c1'], host) }) });
+const TRACE_C1 = SESSION('{"request":4,"card":"c1","trace":true}');
+const months = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `2026-${i}`, v: 0 }));
+const lane = (lane: string, spans: number) => ({ lane, totalMs: 0, spans: Array.from({ length: spans }, (_, i) => [i, i + 1]) });
+const traceAnswer = (spans: number) => answer({ result: { request: 4, session: { trace: { startMs: 0, endMs: 1, lanes: [lane('thinking', spans), lane('tools', 1)], agents: [] } } } });
+function wholeRun(png: string, lines: string[], over: Record<string, string | string[]> = {}) {
   const shot = answer({ path: png, errors: [], settled: true, themeApplied: true });
-  const answers: Record<string, string> = {
-    ...answeredUpToFleet(fleetListing([])),
+  const answers: Record<string, string | string[]> = {
+    ...answeredUpToFleet(fleetListing(['c1'])),
+    [SESSION_C1]: answer({ result: { request: 2, session: { card: { reading: null } } } }),
+    [TRACE_C1]: traceAnswer(240),
+    [RANGE('spend', 'day')]: answer({ result: { spend: { cost: 0 } } }),
+    [RANGE('spend', 'year')]: answer({ result: { spend: { cost: 0, chart: months(12) } } }),
+    [RANGE('cache', 'week')]: answer({ result: { cache: { chart: months(7) }, notRead: [] } }),
+    [RANGE('cache', 'year')]: answer({ result: { cache: { chart: months(12) }, notRead: [] } }),
+    [RANGE('health', 'week')]: answer({ result: { health: {}, notRead: [] } }),
+    [RANGE('health', 'year')]: answer({ result: { health: {}, notRead: [] } }),
     'plugin shot local.spyhop --panel spyhop --width 300 --json': answer({ path: png, errors: [], settled: true }),
     'plugin logs local.spyhop --json': answer({ pluginKey: 'local.spyhop', lines: lines.map((line) => ({ ts: 1, level: 'info', line })) }),
     'plugin dev unload . --json': answer({}),
+    ...over,
   };
-  for (const range of ['day', 'year']) {
-    answers[`plugin dev request . spyhop.range --data {"request":3,"tab":"spend","range":"${range}"} --json`] = answer({ result: { spend: { cost: 0 } } });
-  }
   for (const width of [300, 420]) for (const theme of ['dark', 'light']) answers[`plugin shot local.spyhop --panel spyhop --width ${width} --theme ${theme} --json`] = shot;
   return answers;
 }
@@ -73,8 +88,8 @@ function countCatchUps(home: string, count: number) {
 // Runs a copy of the script in the home `home`, `orca` answering a whole run (wholeRun) with the
 // log lines `lines` and holding the restart: once the script asks for it, the store counts `after`
 // catch-ups and the restart is answered. Its exit status and output, and the `orca` calls.
-async function wholeCheck(home: string, lines: string[], after: number) {
-  const orca = standIns({ homes: {}, orca: wholeRun(png(), lines), held: [RESTART] });
+async function wholeCheck(home: string, lines: string[], after: number, over: Record<string, string | string[]> = {}) {
+  const orca = standIns({ homes: {}, orca: wholeRun(png(), lines, over), held: [RESTART] });
   const folder = tempHome();
   mkdirSync(join(folder, 'scripts'));
   copyFileSync(new URL('../scripts/frame-check.sh', import.meta.url), join(folder, 'scripts', 'frame-check.sh'));
@@ -104,7 +119,7 @@ test('a missing store waits for the first catch-up, and another host that cannot
   const run = await wholeCheck(home, ['spyhop: catch-up cannot ask the place of maria: machine place unknown'], 1);
 
   assert.equal(run.status, 0, run.stderr);
-  assert.ok(run.stdout.includes('frame check: no history store yet; waiting up to 1800 s for the first catch-up, which reads every Orca host'), run.stdout);
+  assert.ok(run.stdout.includes('frame check: no history store yet; waiting up to 3600 s for the first catch-up, which reads every Orca host'), run.stdout);
   assert.ok(run.stdout.includes('frame check: passed'), run.stdout);
   // a warm-up shot, so that the panel has asked for its screen before the shots that are kept
   const shots = run.calls.filter((line) => line.startsWith('plugin shot'));
@@ -119,7 +134,7 @@ test('a store sqlite3 cannot open read-only is counted from its file, waiting as
 
   assert.equal(run.status, 0, run.stderr);
   // a filled store may be left by a re-read of every host, so it gets the first catch-up's bound
-  assert.ok(run.stdout.includes('frame check: the history store counts 2 catch-ups; waiting up to 1800 s for one more'), run.stdout);
+  assert.ok(run.stdout.includes('frame check: the history store counts 2 catch-ups; waiting up to 3600 s for one more'), run.stdout);
 });
 
 test('a catch-up that cannot read a file of this computer fails', async () => {
@@ -132,7 +147,7 @@ test('a catch-up that cannot read a file of this computer fails', async () => {
   assert.ok(run.stderr.includes('frame check: the logs hold a catch-up that cannot read a file of this computer'), run.stderr);
 });
 
-test('the whole-panel steps are listed', () => {
+test('the steps of every tab are listed', () => {
   const orca = standIns({ homes: {}, orca: {} });
 
   // throws when the script exits with anything but 0
@@ -151,8 +166,13 @@ test('the whole-panel steps are listed', () => {
     'plugin open local.spyhop --panel spyhop',
     'plugin dev request . spyhop.fleet --data {"request":1} --json',
     'plugin dev request . spyhop.session --data {"request":2,"card":"<id>"} --json',
+    'plugin dev request . spyhop.session --data {"request":4,"card":"<id>","trace":true} --json',
     'plugin dev request . spyhop.range --data {"request":3,"tab":"spend","range":"day"} --json',
     'plugin dev request . spyhop.range --data {"request":3,"tab":"spend","range":"year"} --json',
+    'plugin dev request . spyhop.range --data {"request":3,"tab":"cache","range":"week"} --json',
+    'plugin dev request . spyhop.range --data {"request":3,"tab":"cache","range":"year"} --json',
+    'plugin dev request . spyhop.range --data {"request":3,"tab":"health","range":"week"} --json',
+    'plugin dev request . spyhop.range --data {"request":3,"tab":"health","range":"year"} --json',
     'plugin shot local.spyhop --panel spyhop --width 300 --json',
     'plugin shot local.spyhop --panel spyhop --width 300 --theme dark --json',
     'plugin shot local.spyhop --panel spyhop --width 300 --theme light --json',
@@ -183,6 +203,79 @@ test('the insights steps are listed', () => {
   const counted = lines.indexOf(`+ sqlite3 -readonly ${process.env.HOME}/.local/state/spyhop/insights.db "SELECT value FROM meta WHERE key = 'catch-ups'"`);
   assert.ok(counted >= 0 && counted < lines.indexOf(`${step}plugin dev watch . --json`), out);
   assert.deepEqual(orca.orca(), []);
+});
+
+const big = 'x'.repeat(1048576);
+for (const [name, over, message] of [
+  ['an answer over 1 MiB', { [RANGE('health', 'week')]: answer({ result: { health: {}, notRead: [], big } }) }, 'the health answer over a week is not under 1048576 bytes'],
+  ['a host the fleet reaches not read', { ...fleetOf('devbox'), [RANGE('cache', 'week')]: answer({ result: { cache: {}, notRead: ['devbox'] } }) }, 'the cache answer over a week leaves devbox, a host the fleet reaches, not read'],
+  ['a Year chart of 11 points', { [RANGE('cache', 'year')]: answer({ result: { cache: { chart: months(11) }, notRead: [] } }) }, 'the Cache chart over a year does not hold 12 points'],
+  ['a Trace lane of 241 spans', { [TRACE_C1]: traceAnswer(241) }, 'the Trace answer of "c1" is not under 1048576 bytes with lanes of at most 240 spans'],
+  ['a Trace without lanes of a card the fleet lists', { [TRACE_C1]: answer({ result: { request: 4, session: {} } }), [FLEET_AGAIN]: answer({ result: fleetListing(['c1']) }) }, 'the Trace answer of "c1" has no trace while the fleet still lists it'],
+  ['a linked card with a null Trace', { [TRACE_C1]: answer({ result: { request: 4, session: { linked: true, trace: null } } }), [FLEET_AGAIN]: answer({ result: fleetListing(['c1']) }) }, 'the Trace answer of "c1" has no trace while the fleet still lists it'],
+] as [string, Record<string, string | string[]>, string][]) {
+  test(`${name} stops the check`, async () => {
+    const home = tempHome();
+    countCatchUps(home, 1);
+
+    const run = await wholeCheck(home, [], 2, over);
+
+    assert.equal(run.status, 1);
+    assert.ok(run.stderr.includes(`frame check: ${message}`), run.stderr);
+  });
+}
+
+test('a host not read that the fleet does not reach passes and is printed', async () => {
+  const home = tempHome();
+  countCatchUps(home, 1);
+
+  const run = await wholeCheck(home, [], 2, { ...fleetOf('devbox'), [RANGE('cache', 'week')]: answer({ result: { cache: {}, notRead: ['maria'] } }) });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.stdout.includes('frame check: not read, not reached by the fleet: maria'), run.stdout);
+});
+
+const OPEN = 'plugin open local.spyhop --panel spyhop';
+const activation = 'local.spyhop is errored: plugin local.spyhop changed or was disabled during activation, so Orca shows none of its panels or editors.';
+
+test('an open that fails after a first activation error is retried once, after a restart', async () => {
+  const home = tempHome();
+  countCatchUps(home, 1);
+
+  const run = await wholeCheck(home, [], 2, { [OPEN]: [`{"ok":false,"error":"${activation}"}`, ''] });
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.calls.filter((line) => line === OPEN || line === RESTART), [RESTART, OPEN, RESTART, OPEN]);
+});
+
+for (const [name, opens] of [
+  ['an open that fails twice with the activation error', [activation, activation]],
+  ['an open that fails for another reason', ['local.spyhop is not running']],
+] as [string, string[]][]) {
+  test(`${name} fails with its output`, () => {
+    const orca = standIns({ homes: {}, orca: { ...answeredUpToFleet(fleetListing(['c1'])), [OPEN]: opens.map((text) => `{"ok":false,"error":"${text}"}`) } });
+
+    const run = frameCheck();
+
+    assert.equal(run.status, 1);
+    assert.ok(run.stderr.includes(opens[opens.length - 1]), run.stderr);
+    assert.equal(orca.orca().filter((line) => line === OPEN).length, opens.length);
+  });
+}
+
+test('a card that is not linked has no Trace to check, and a linked one still does', async () => {
+  const home = tempHome();
+  countCatchUps(home, 1);
+  const over = {
+    'plugin dev request . spyhop.fleet --data {"request":1} --json': answer({ result: fleetListing(['c1', 'c2']) }),
+    [SESSION('{"request":2,"card":"c2"}')]: answer({ result: { request: 2, session: { card: { reading: null } } } }),
+    [SESSION('{"request":4,"card":"c2","trace":true}')]: answer({ result: { request: 4, session: { linked: false, trace: null } } }),
+  };
+
+  const run = await wholeCheck(home, [], 2, over);
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(run.stdout.includes('frame check: "c2" is not linked; its Trace is not checked'), run.stdout);
 });
 
 test('a computer without sqlite3 fails before any step', () => {

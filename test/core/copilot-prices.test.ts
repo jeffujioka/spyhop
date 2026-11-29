@@ -46,3 +46,22 @@ test('a cache write is priced at its cache write price', () => {
   opusPrices();
   expect(copilotWriteCost(MODEL, 160_000, 160_000)).toBeCloseTo(1.0, 9);
 });
+
+test('a -1m id with no key of its own is priced as the model without the suffix', () => {
+  withCopilotPrices({ 'claude-sonnet-5': { input: 200, cachedInput: 20, cacheWrite: 250, output: 1000, tiers: [] } });
+  expect(copilotCost('claude-sonnet-5-1m', { uncached: 100_000, read: 0, write: 0, output: 100_000 })).toBeCloseTo(1.2, 9);
+  expect(copilotWriteCost('claude-sonnet-5-1m', 10_000, 10_000)).toBe(copilotWriteCost('claude-sonnet-5', 10_000, 10_000));
+});
+
+test('a -1m id whose model is not in the table costs null', () => {
+  opusPrices();
+  expect(copilotCost('claude-unknown-1m', { uncached: 10_000, read: 0, write: 0, output: 1_000 })).toBeNull();
+});
+
+test('a -1m id with a key of its own keeps its price', () => {
+  withCopilotPrices({
+    'claude-opus-5.5': { input: 400, cachedInput: 20, cacheWrite: 500, output: 2000, tiers: [] },
+    'claude-opus-5.5-1m': { input: 1, cachedInput: 1, cacheWrite: 1, output: 1, tiers: [] },
+  });
+  expect(copilotCost('claude-opus-5.5-1m', { uncached: 1_000_000, read: 0, write: 0, output: 0 })).toBeCloseTo(0.01, 9);
+});

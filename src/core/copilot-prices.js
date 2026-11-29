@@ -6,7 +6,8 @@
 // (USD per million tokens there; AI credits per million tokens here, 1 credit = 0.01 USD). A model
 // the page gives no cache write price (Kimi K3) writes to the cache at 0. The keys are the model
 // ids omp (`model`) and opencode (`modelID`) log for `github-copilot`; a `-1m` id is the model
-// with its 1 million token context window, priced as the model. The ids they log that the page
+// with its 1 million token context window, priced as the model: `priceOf` prices a `-1m` id the
+// table has no key of its own for as the id without the suffix. The ids they log that the page
 // does not price (gpt-5.5, claude-opus-5, claude-opus-4.6, gemini-3.1-pro-preview) are left out.
 
 /**
@@ -38,14 +39,11 @@ const haiku55 = {
 export const COPILOT_PRICES = {
   'claude-haiku-4.5': { input: 100, cachedInput: 10, cacheWrite: 125, output: 500, tiers: [] },
   'claude-haiku-5.5': haiku55,
-  'claude-haiku-5.5-1m': haiku55,
   'claude-sonnet-4.6': { input: 300, cachedInput: 30, cacheWrite: 375, output: 1500, tiers: [] },
   'claude-sonnet-5': { input: 200, cachedInput: 20, cacheWrite: 250, output: 1000, tiers: [] },
   'claude-sonnet-5.5': sonnet55,
-  'claude-sonnet-5.5-1m': sonnet55,
   'claude-opus-4.8': { input: 500, cachedInput: 50, cacheWrite: 625, output: 2500, tiers: [] },
   'claude-opus-5.5': opus55,
-  'claude-opus-5.5-1m': opus55,
   'claude-fable-5': { input: 1000, cachedInput: 100, cacheWrite: 1250, output: 5000, tiers: [] },
   'claude-fable-5.1': { input: 1000, cachedInput: 25, cacheWrite: 1250, output: 5000, tiers: [] },
   'claude-fable-5.2': { input: 800, cachedInput: 20, cacheWrite: 1000, output: 4000, tiers: [] },
@@ -66,10 +64,14 @@ export const COPILOT_PRICES = {
   'kimi-k3': { input: 300, cachedInput: 30, cacheWrite: 0, output: 1500, tiers: [] },
 };
 
+// The price of `model`: its key's, else for a `-1m` id its model's without the suffix; undefined
+// when the table holds neither.
+const priceOf = (model) => COPILOT_PRICES[model] ?? (model.endsWith('-1m') ? COPILOT_PRICES[model.slice(0, -3)] : undefined);
+
 // The rates of `model` for a prompt of `prompt` tokens: its tier with the highest `over` below
 // the prompt, else its base rates; null when the table does not hold the model.
 function ratesOf(model, prompt) {
-  const price = COPILOT_PRICES[model];
+  const price = priceOf(model);
   if (!price) return null;
   const passed = price.tiers.filter((tier) => tier.over < prompt);
   return passed.length === 0 ? price : passed.reduce((top, tier) => (tier.over > top.over ? tier : top));
