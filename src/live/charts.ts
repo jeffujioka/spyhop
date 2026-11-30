@@ -549,12 +549,12 @@ const shareText = (v: number) => (v > 0 && v < 0.0005 ? '<0.1%' : `${Number((v *
 // `points`; `stack`, columns of `chart` stacked by series, as `format` writes a value in a box and
 // `label` on the scale, with the classes `colours` of the series' colours in place of those of
 // their order, so that a series keeps its colour when another has none; `lines`, a line of each
-// of `lines` (`name` its name), each in the colour of its order, one point per day or month of its
-// `points`, on one scale from 0, as `format` writes a value in a box and `label` on the scale.
+// of `lines` (`name` its name), each in the colour of its class `kind`, one point per day or month
+// of its `points`, on one scale from 0, as `format` writes a value in a box and `label` on the scale.
 export type DayBand =
   | { kind: 'share'; name: string; title: string; points: RangePoint[]; floor?: boolean }
   | { kind: 'stack'; name: string; title: string; chart: SpendChart; format: (v: number) => string; label: (v: number, step: number) => string; colours?: string[] }
-  | { kind: 'lines'; name: string; title: string; lines: { name: string; points: RangePoint[] }[]; format: (v: number) => string; label: (v: number, step: number) => string };
+  | { kind: 'lines'; name: string; title: string; lines: { name: string; kind: string; points: RangePoint[] }[]; format: (v: number) => string; label: (v: number, step: number) => string };
 
 // The chart over time of a range tab (`range-<name>`): a point per day (`YYYY-MM-DD`) or month
 // (`YYYY-MM`), oldest first, in each of its `bands`, one over another on one axis of time, as the
@@ -639,7 +639,7 @@ export function daysChart(name: string, bands: DayBand[], pinned: string | null 
     }
     if (band.kind === 'lines') {
       const scale = scaleOf(h, Math.max(0, ...band.lines.flatMap(({ points }) => points.map(({ v }) => known(v)))), band.label, frame);
-      const kinds = band.lines.map((_, k) => kindOf(k));
+      const kinds = band.lines.map(({ kind }) => kind);
       const svg = band.lines
         .map(({ name: own, points }, k) => {
           const { line, dots } = lineOf(points, scale.y, mark);
@@ -746,6 +746,10 @@ export function donut(name: string, label: string, slices: Slice[]): string {
   return `<svg data-chart="donut-${name}" class="donut" viewBox="0 0 36 36" role="img" aria-label="${esc(label)}">${arcs.join('')}</svg>`;
 }
 
+// The class of the colour of a repo series at `place` on a range tab's chart (RepoChart's
+// `place`), the grey of `others` for null, a repo with no place of its own.
+export const placeKind = (place: number | null) => (place === null ? 'k-others' : kindOf(place));
+
 // The donut by repo of a pinned day or month (`donut-repo`, named `label`) and its legend
 // (`data-part="legend"`), of `repos`, most first, `others` last: each in the colour of its place
 // on the tab's chart, whose repo series are `series`, a repo none of them is in, or `others`, in
@@ -755,10 +759,7 @@ export function donut(name: string, label: string, slices: Slice[]): string {
 // and is pressed. In the answer, `picked`: the repo picked, null when the donut has none but
 // `others`, and `kind`: the class of its colour.
 export function repoDonut(label: string, repos: { name: string; short: string; value: Num; amount: string }[], series: RepoChart['series'], picked: string | null) {
-  const kinds = repos.map(({ name }) => {
-    const place = series.find((one) => one.name === name)?.place ?? null;
-    return place === null ? 'k-others' : kindOf(place);
-  });
+  const kinds = repos.map(({ name }) => placeKind(series.find((one) => one.name === name)?.place ?? null));
   const named = repos.filter(({ name }) => name !== 'others').map(({ name }) => name);
   const chosen = picked !== null && named.includes(picked) ? picked : (named[0] ?? null);
   const entries = repos.map(({ name, short, amount }, i) => {

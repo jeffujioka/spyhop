@@ -14,8 +14,8 @@
 import { formatCompact, formatCost, formatCount, formatPercent, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
 import type { CacheDay, CacheView, Num, Range, RangeAnswer, RepoChart } from '../protocol.ts';
-import { daysChart, repoColumns } from './charts.ts';
-import { type BarRow, barList, chip, deltaChip, emptyState, esc, kindOf, num, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
+import { daysChart, placeKind, repoColumns } from './charts.ts';
+import { type BarRow, barList, chip, deltaChip, emptyState, esc, num, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
 
 // Each miss cause: how a row names it, what happened, as a hint says it after the cold starts it
 // caused, and the colour class it has in every chart and list of the tab.
@@ -116,7 +116,7 @@ function overTime(range: Range, { chart, stack, days }: CacheView, pinned: strin
   const rate = chart?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'hitRate', title: 'Cache hit rate', points: chart, floor: true }] : [];
   const cold =
     stack && stack.points.length >= 2 && stack.series.length > 0
-      ? [{ kind: 'stack' as const, name: 'cold', title: 'Cold starts', chart: stack, format: formatCount, label: (v: number) => formatCount(+v.toFixed(1)), colours: stack.series.map(({ place }) => (place === null ? 'k-others' : kindOf(place))) }]
+      ? [{ kind: 'stack' as const, name: 'cold', title: 'Cold starts', chart: stack, format: formatCount, label: (v: number) => formatCount(+v.toFixed(1)), colours: stack.series.map(({ place }) => placeKind(place)) }]
       : [];
   const bands = [...rate, ...cold];
   const unit = range === 'year' ? 'month' : 'day';

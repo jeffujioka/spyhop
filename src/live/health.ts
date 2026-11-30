@@ -14,7 +14,7 @@
 import { formatCompact, formatCost, formatCount, formatSeconds, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
 import type { HealthDay, HealthView, Num, Range, RangeAnswer, RepoChart } from '../protocol.ts';
-import { daysChart, repoColumns } from './charts.ts';
+import { daysChart, placeKind, repoColumns } from './charts.ts';
 import { type BarRow, barList, chip, deltaChip, emptyState, esc, kindOf, NAMED_ROWS, num, readNotes, tile, titled } from './html.ts';
 
 // What the previous period is called in the title of a change's chip.
@@ -80,7 +80,7 @@ function tickText(ms: number) {
 // at its typical time and a bar from it to its slow one on the shared axis, and the two times.
 function replyRow({ model, short, provider, typical, slow, from, to }: HealthView['replies'][number], ticks: { at: number }[]) {
   const grid = ticks.map(({ at }) => `<i class="rtick" style="left:${+(at * 100).toFixed(2)}%"></i>`).join('');
-  const bar = `<i class="rbar" style="left:${+(from * 100).toFixed(2)}%;width:${+(Math.max(0, to - from) * 100).toFixed(2)}%"></i><i class="rdot" style="left:${+(from * 100).toFixed(2)}%"></i>`;
+  const bar = `<i class="rbar k-slow" style="left:${+(from * 100).toFixed(2)}%;width:${+(Math.max(0, to - from) * 100).toFixed(2)}%"></i><i class="rdot k-typical" style="left:${+(from * 100).toFixed(2)}%"></i>`;
   const times = `${formatSeconds(typical)} · ${formatSeconds(slow)}`;
   return (
     `<div data-name="${esc(model)}" class="item range">` +
@@ -96,7 +96,7 @@ function replyRow({ model, short, provider, typical, slow, from, to }: HealthVie
 function replyRanges({ replies, axis }: HealthView) {
   if (replies.length === 0 || !axis) return '';
   const rows = replies.map((reply) => replyRow(reply, axis.ticks));
-  const legend = `<div class="row key muted"><span><i class="rdot"></i>typical</span><span><i class="rbar"></i>slow</span></div>`;
+  const legend = `<div class="row key muted"><span><i class="rdot k-typical"></i>typical</span><span><i class="rbar k-slow"></i>slow</span></div>`;
   const marks = `<div class="rline"><div class="raxis muted" aria-hidden="true">${axis.ticks.map(({ ms, at }) => `<span class="num" style="left:${+(at * 100).toFixed(2)}%">${tickText(ms)}</span>`).join('')}</div><span class="figs"></span></div>`;
   const rest = rows.slice(NAMED_REPLIES);
   const more = rest.length === 0 ? '' : `<details class="more-rows"><summary>show all ${replies.length}</summary>${rest.join('')}</details>`;
@@ -158,7 +158,7 @@ function overTime(range: Range, health: HealthView, pinned: string | null, picke
   const failures =
     chart && failed !== NA && failed > 0
       ? [
-          { kind: 'stack' as const, name: 'failed', title: 'Failed calls', chart, format: formatCount, label: (v: number) => (Number.isInteger(v) ? formatCount(v) : ''), colours: chart.series.map(({ place }) => (place === null ? 'k-others' : kindOf(place))) },
+          { kind: 'stack' as const, name: 'failed', title: 'Failed calls', chart, format: formatCount, label: (v: number) => (Number.isInteger(v) ? formatCount(v) : ''), colours: chart.series.map(({ place }) => placeKind(place)) },
           ...(rates?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'rate', title: 'Share of calls', points: rates }] : []),
         ]
       : [];
@@ -169,8 +169,8 @@ function overTime(range: Range, health: HealthView, pinned: string | null, picke
           name: 'reply',
           title: 'Reply time',
           lines: [
-            { name: 'typical', points: replyTimes.map(({ key, typical }) => ({ key, v: typical })) },
-            { name: 'slow', points: replyTimes.map(({ key, slow }) => ({ key, v: slow })) },
+            { name: 'typical', kind: 'k-typical', points: replyTimes.map(({ key, typical }) => ({ key, v: typical })) },
+            { name: 'slow', kind: 'k-slow', points: replyTimes.map(({ key, slow }) => ({ key, v: slow })) },
           ],
           format: formatSeconds,
           label: tickText,

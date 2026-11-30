@@ -237,6 +237,10 @@ A refresh keeps the line and the box, of a hovered or a focused chart, on the po
 time, or on the first point after it when that time is no longer a point, with the values the
 refresh gives it; a focused chart keeps the focus.
 
+A chart over time of a range tab can also pin a point, on a click or Enter, and a pinned point's
+line and box stay on it, whatever the pointer, the arrow keys or the focus do, until it is let go.
+Spend, Cache and Health says how a point is pinned and let go.
+
 ## Spend, Cache and Health
 
 Spend, Cache and Health are the range tabs. Each reads the history store (see What spyhop
@@ -250,8 +254,9 @@ it leaves out (`This leaves out Claude Code, which logs no retries.`). Each time
 (Week, Month, Year) has the axis values, time marks, crosshair, readout and keys of Live's charts,
 with a day or, for Year, a month as its points; its readout, fixed under the chart as the session
 chart's is, gives the point's day or month and, per band, the value of each series there, a name
-whole. Where a chart has more than one band (Cache, Health), they share one axis of days or
-months, each has a scale of its own and its title at its top left, and one line crosses them all. A click on a
+whole. Where a chart has more than one band (Spend, Cache, Health), they share one axis of days
+or months, each has a scale of its own and its title at its top left, and one line crosses them
+all. A click on a
 time chart pins the day, or month for Year, nearest the pointer, as does Enter on the focused
 chart for the point its line is on: the line and readout stay there whatever the pointer or the
 arrow keys do, the readout marked `pinned · Esc or click the day again` (`the month again`).
@@ -296,8 +301,10 @@ Then:
   same columns by what they paid for: cold-start rewrites, other cache writes, cache reads,
   input not cached, output and `not split`, each in its colour, input not cached and `not
   split` only where they are not 0. The parts are an estimate: a daily line's tokens at its
-  model's base rates of the Copilot price table, scaled to add up to its cost, and a line whose
-  model the table does not price is `not split`. The readout gives the day's total and each
+  model's base rates of the Copilot price table, scaled to add up to its cost. A line is `not
+  split` when the table does not price its model or puts its other parts at 0, when its cost is
+  under its cold-start rewrites, or when it logs fewer cache writes than its cold starts wrote
+  again. The readout gives the day's total and each
   repo's cost, then each part's. A pinned day, or month, gives under its box a donut of its cost
   by repo: its five costliest, each in its colour of the chart, one that is not among the
   range's five in the grey of `others`, then `others`; its legend gives each repo's cost (`n/a`,

@@ -33,7 +33,8 @@ const usdOf = (tokens: number, rate: number) => ((tokens * rate) / 1_000_000) * 
 // not write again), cache reads, input not cached and output at its model's base rates of the
 // Copilot price table, scaled by one factor so that the parts add up to its cost. Its whole cost
 // is `not split` when the table does not price its model, puts its other parts at 0, or its cost
-// is under its cold starts'; null, no part, when a model call of it logged no cost.
+// is under its cold starts', and when it logs fewer cache writes than its cold starts wrote again
+// (odd logs); null, no part, when a model call of it logged no cost.
 function costPartsOf(line: DailyLine): number[] | null {
   const { figures } = line;
   if (figures.costNa > 0) return null;
@@ -50,7 +51,7 @@ function costPartsOf(line: DailyLine): number[] | null {
   ];
   const estimate = others.reduce((sum, usd) => sum + usd, 0);
   const rest = figures.cost - cold;
-  if (estimate === 0 || rest < 0) return notSplit;
+  if (estimate === 0 || rest < 0 || figures.write < coldTokens) return notSplit;
   return [cold, ...others.map((usd) => (usd * rest) / estimate), 0];
 }
 

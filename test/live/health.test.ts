@@ -12,6 +12,7 @@ import { workspace, opencodeSession, type OpencodeCall } from '../helpers/agent-
 import { tempHome } from '../helpers/files.ts';
 import { LINE_FIGURES } from '../../src/core/insights.js';
 import { healthTab } from '../../src/live/health.ts';
+import { STYLE } from '../../src/live/style.ts';
 import type { HealthView, RangeAnswer } from '../../src/protocol.ts';
 import { HISTORY_VERSION, openStore, STORE_FILE } from '../../src/history/store.ts';
 import { healthView } from '../../src/history/views.ts';
@@ -401,22 +402,26 @@ test("The chart over time has a band of the failed share of the model calls on a
   assert.equal(parts(alone, 'data-band-name').length, 0);
 });
 
+// A Health range with reply times and no failed call.
+const REPLY_ONLY: Partial<HealthView> = {
+  failed: 0,
+  rate: 0,
+  change: 'n/a',
+  previousFailed: 'n/a',
+  byType: [],
+  byHost: [],
+  byProvider: [],
+  chart: { series: [], points: ['2026-11-26', '2026-11-27'].map((key) => ({ key, total: 0, values: [] })) },
+  rates: ['2026-11-26', '2026-11-27'].map((key) => ({ key, v: 0 })),
+  days: ['2026-11-26', '2026-11-27'].map((key) => ({ key, repos: [] })),
+  replyTimes: [
+    { key: '2026-11-26', typical: 2000, slow: 30_000 },
+    { key: '2026-11-27', typical: 3000, slow: 45_000 },
+  ],
+};
+
 test('Reply time band without a failed call', () => {
-  const html = drawn({
-    failed: 0,
-    rate: 0,
-    change: 'n/a',
-    previousFailed: 'n/a',
-    byType: [],
-    byHost: [],
-    byProvider: [],
-    chart: { series: [], points: ['2026-11-26', '2026-11-27'].map((key) => ({ key, total: 0, values: [] })) },
-    rates: ['2026-11-26', '2026-11-27'].map((key) => ({ key, v: 0 })),
-    replyTimes: [
-      { key: '2026-11-26', typical: 2000, slow: 30_000 },
-      { key: '2026-11-27', typical: 3000, slow: 45_000 },
-    ],
-  });
+  const html = drawn(REPLY_ONLY);
 
   const [chart] = parts(html, 'data-name', 'Failures over time');
   assert.deepEqual([...new Set(parts(chart, 'data-band').map((part) => attr(part, 'data-band')))], ['reply']);
@@ -424,6 +429,32 @@ test('Reply time band without a failed call', () => {
   // its scale in times
   assert.ok(parts(chart, 'data-label').length > 0 && parts(chart, 'data-label').every((label) => /^\d+(\.\d+)?(ms|s|m)$/.test(text(label))), chart);
   assert.match(text(parts(chart, 'data-box')[0]), /^26 November Reply time typical 2\.0s slow 30\.0s$/);
+});
+
+test('A pinned day of a range with reply times and no failed call', () => {
+  const html = healthTab({ request: 1, tab: 'health', range: 'week', spend: null, cache: null, health: { ...VIEW, ...REPLY_ONLY }, notRead: [], progress: null }, '2026-11-26');
+
+  const [chart] = parts(html, 'data-name', 'Failures over time');
+  assert.deepEqual([...new Set(parts(chart, 'data-band').map((part) => attr(part, 'data-band')))], ['reply']);
+  assert.match(text(parts(chart, 'data-box')[0]), /^26 November Reply time typical 2\.0s slow 30\.0s pinned/);
+  assert.equal(text(breakdownOf(html)), 'No failed model calls on this day');
+});
+
+test('Reply time lines have colours of their own, none a repo has', () => {
+  const [chart] = parts(drawn({ replyTimes: REPLY_ONLY.replyTimes }), 'data-name', 'Failures over time');
+
+  const classes = Object.fromEntries(parts(chart, 'data-layer').map((layer) => [attr(layer, 'data-layer'), attr(layer, 'class')]));
+  assert.equal(classes['https://host/pub/level5.git'], 'k-s1');
+  assert.deepEqual([classes.typical, classes.slow], ['k-typical', 'k-slow']);
+  assert.match(STYLE, /\.k-typical \{ --k: var\(--spy-typical\); \}/);
+  assert.match(STYLE, /\.k-slow \{ --k: var\(--spy-slow\); \}/);
+  // in each theme a colour that no repo's place, nor others, is drawn in
+  for (const theme of ['dark', 'light']) {
+    const block = new RegExp(`html\\.${theme} \\{([^}]*)\\}`).exec(STYLE)![1];
+    const colour = (name: string) => new RegExp(`--spy-${name}: (#[0-9a-f]{6});`).exec(block)?.[1];
+    const repos = ['s1', 's2', 's3', 's4', 's5', 's6', 'others'].map(colour);
+    for (const line of ['typical', 'slow']) assert.ok(colour(line) && !repos.includes(colour(line)), `${theme} ${line}: ${colour(line)}`);
+  }
 });
 
 test('A range with no failed call says so and draws the tiles at 0', () => {
@@ -444,7 +475,13 @@ test('Reply times: the slowest 12 are named and the rest open under show all', (
   assert.match(text(more), /^show all 14/);
   assert.equal(parts(more, 'data-name').length, 2);
   assert.equal(parts(list, 'data-name').length, 14);
-  assert.equal(parts(list, 'class', 'rdot').length, 14);
+  // each list mark, legend included, in the colour of its line in the chart
+  assert.equal(parts(list, 'class', 'rdot k-typical').length, 14);
+  assert.equal(parts(list, 'class', 'rbar k-slow').length, 14);
+  const legend = parts(html, 'class', 'row key muted').find((row) => row.includes('typical'))!;
+  assert.deepEqual([parts(legend, 'class', 'rdot k-typical').length, parts(legend, 'class', 'rbar k-slow').length], [1, 1]);
+  assert.match(STYLE, /\.rbar \{[^}]*background: var\(--k\);/);
+  assert.match(STYLE, /\.rdot \{[^}]*background: var\(--k\);/);
   assert.doesNotMatch(html, /<script/);
   // the axis names its round times once
   assert.deepEqual(parts(html, 'class', 'raxis muted').map((axis) => parts(axis, 'class', 'num').map(text)), [['1s', '100s']]);

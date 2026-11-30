@@ -244,6 +244,39 @@ describe('the cost parts, an estimate', () => {
     close(day.values, [0.5, 1.5, 0.3, 0, 0.3, 0]);
     assert.equal(day.total, 'n/a');
   });
+
+  test('A line the table puts at 0 but for its cold starts is not split', async () => {
+    // Kimi K3 writes to the cache at 0, and this line did nothing but write to it
+    const kimi: Spent = { day: '2026-11-28', model: 'github-copilot/kimi-k3', cost: 0.4, more: { write: 300_000, coldExpired: 1, coldTokensExpired: 100_000, coldCostExpired: 0.1 } };
+    const { parts } = spendView(await storeWith([kimi]), 'week', NOW, null);
+
+    close(parts!.points.at(-1)!.values, [0, 0, 0, 0, 0, 0.4]);
+  });
+
+  test('A line costing less than its cold-start rewrites is not split', async () => {
+    const under: Spent = { ...copilotLine, cost: 0.3 };
+    const { parts } = spendView(await storeWith([under]), 'week', NOW, null);
+
+    close(parts!.points.at(-1)!.values, [0, 0, 0, 0, 0, 0.3]);
+  });
+
+  test('A line writing fewer tokens to the cache than its cold starts is not split', async () => {
+    const odd: Spent = { ...copilotLine, more: { ...copilotLine.more, write: 50_000 } };
+    const { parts } = spendView(await storeWith([odd]), 'week', NOW, null);
+
+    close(parts!.points.at(-1)!.values, [0, 0, 0, 0, 0, 2.6]);
+  });
+
+  test('Year has the cost parts of each month, Day none', async () => {
+    const march: Spent = { ...copilotLine, day: '2026-03-10', session: 't' };
+    const s = await storeWith([copilotLine, march]);
+    const { parts } = spendView(s, 'year', NOW, null);
+
+    assert.equal(parts!.points.length, 12);
+    for (const month of ['2026-03', '2026-11']) close(parts!.points.find(({ key }) => key === month)!.values, [0.5, 1.5, 0.3, 0, 0.3, 0]);
+    close(parts!.points.find(({ key }) => key === '2026-04')!.values, [0, 0, 0, 0, 0, 0]);
+    assert.equal(spendView(s, 'day', NOW, null).parts, null);
+  });
 });
 
 describe("range answers under Orca's limit", () => {

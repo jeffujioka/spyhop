@@ -316,10 +316,11 @@ for range in day year; do
     "the Spend chart over a year does not hold $YEAR_POINTS points" "$work/range.json"
 done
 # The Cache and Health tabs over a week and a year: each answer is under Orca's limit with its
-# tab's view an object and, over a year, its charts of YEAR_POINTS points: the Spend and Health
-# charts and the Cache stack are stacked charts (`{ series, points }`, SpendChart), the Cache chart
-# of its hit rate and the Health failure rates are lists of points (RangePoint). A host in `notRead` that the fleet reaches, one with a card in the fleet answer,
-# fails; any other is printed and passes.
+# tab's view an object and, over a year, its charts of YEAR_POINTS points: the Health chart and
+# the Cache stack are charts stacked by repo (`{ series, points }`, RepoChart), the Cache chart of
+# its hit rate and the Health failure rates are lists of points (RangePoint). A host in `notRead`
+# that the fleet reaches, one with a card in the fleet answer, fails; any other is printed and
+# passes.
 for tab in cache health; do
   for range in week year; do
     run "$work/range.json" plugin dev request . spyhop.range --data "{\"request\":3,\"tab\":\"$tab\",\"range\":\"$range\"}" --json

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { formatCost } from '../../src/core/format.js';
-import { daysChart, sessionChart, usdLabel } from '../../src/live/charts.ts';
+import { daysChart, placeKind, sessionChart, usdLabel } from '../../src/live/charts.ts';
 import type { SessionView } from '../../src/protocol.ts';
 import { at, ompView, type OmpCall } from '../helpers/live.ts';
 import { attr, figure, parts, text, textOutsideFigures } from '../helpers/markup.ts';
@@ -357,4 +357,9 @@ test("The readout's hint says how to pin a day", () => {
 
   const [readout] = parts(html, 'data-part', 'readout');
   assert.equal(text(parts(readout, 'data-part', 'readout-hint')[0]), 'Point at the chart, or focus it and use ← and →, to read a day; click it or press Enter to pin it.');
+});
+
+test("A repo's colour is that of its place on the tab's chart, the others' grey", () => {
+  assert.deepEqual([0, 1, 5].map((place) => placeKind(place)), ['k-s1', 'k-s2', 'k-s6']);
+  assert.equal(placeKind(null), 'k-others');
 });

@@ -1,20 +1,23 @@
 // The live panel's stylesheet, which src/panel.ts puts in a <style>. Orca's theme variables give
 // the background, text, cards, borders and accent, and Orca's fonts: sans for text, monospace
 // with tabular digits for every figure (`.num`). The plugin's own colours, of the context levels
-// (`--spy-ok|warning|hot|critical`), the chart series (`--spy-s1..s6`, `--spy-others`) and the
-// sub-agent kinds (`--spy-k1..k6`), are set once for Orca's dark theme and once for its light one,
-// by the class Orca puts on <html>, so a change of theme recolours the panel in place.
+// (`--spy-ok|warning|hot|critical`), the chart series (`--spy-s1..s6`, `--spy-others`), the Health
+// tab's reply time lines (`--spy-typical|slow`, colours no series has) and the sub-agent kinds
+// (`--spy-k1..k6`), are set once for Orca's dark theme and once for its light one, by the class
+// Orca puts on <html>, so a change of theme recolours the panel in place.
 // The panel works from 300 px wide: rows wrap, long words break, and no width is fixed over that.
 
 export const STYLE = `
 html.dark {
   --spy-ok: #3fb950; --spy-warning: #d29922; --spy-hot: #f0883e; --spy-critical: #f85149;
   --spy-s1: #58a6ff; --spy-s2: #bc8cff; --spy-s3: #f778ba; --spy-s4: #39c5cf; --spy-s5: #e3b341; --spy-s6: #7ee787; --spy-others: #8b949e;
+  --spy-typical: #ffa657; --spy-slow: #ff7b72;
   --spy-k1: #58a6ff; --spy-k2: #bc8cff; --spy-k3: #39c5cf; --spy-k4: #f778ba; --spy-k5: #e3b341; --spy-k6: #8b949e;
 }
 html.light {
   --spy-ok: #1a7f37; --spy-warning: #9a6700; --spy-hot: #bc4c00; --spy-critical: #cf222e;
   --spy-s1: #0969da; --spy-s2: #8250df; --spy-s3: #bf3989; --spy-s4: #1b7c83; --spy-s5: #9a6700; --spy-s6: #2da44e; --spy-others: #6e7781;
+  --spy-typical: #953800; --spy-slow: #a40e26;
   --spy-k1: #0969da; --spy-k2: #8250df; --spy-k3: #1b7c83; --spy-k4: #bf3989; --spy-k5: #9a6700; --spy-k6: #6e7781;
 }
 * { box-sizing: border-box; }
@@ -98,6 +101,9 @@ svg { display: block; }
 .k-cost { --k: var(--spy-s5); }
 /* the Spend tab's cost part not split; its other parts are in the colours of the kinds of tokens and of a cold start */
 .k-not-split { --k: var(--spy-s6); }
+/* the Health tab's typical and slow reply time, in colours no repo's place has */
+.k-typical { --k: var(--spy-typical); }
+.k-slow { --k: var(--spy-slow); }
 [data-layer="own"], .k-own { --k: var(--spy-s1); }
 [data-layer="sub"], .k-sub { --k: var(--spy-s6); }
 [data-bar] rect { fill: var(--k); }
@@ -305,11 +311,11 @@ section[data-part="figure"] > .num { display: block; font-size: 17px; font-weigh
 .rtrack { position: relative; height: 12px; margin: 0 5px; }
 .rtrack::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--orca-border); }
 .rtick { position: absolute; top: 3px; bottom: 3px; width: 1px; background: var(--orca-border); }
-.rbar { position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--spy-s2); opacity: .55; }
-.rdot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--spy-s1); box-shadow: 0 0 0 2px var(--orca-card); }
+.rbar { position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--k); opacity: .55; }
+.rdot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--k); box-shadow: 0 0 0 2px var(--orca-card); }
 .key .rdot, .key .rbar { position: static; display: inline-block; vertical-align: middle; margin: 0 4px 0 0; }
-.key .rdot { width: 8px; height: 8px; box-shadow: none; background: var(--spy-s1); }
-.key .rbar { width: 14px; height: 4px; opacity: .55; background: var(--spy-s2); }
+.key .rdot { width: 8px; height: 8px; box-shadow: none; }
+.key .rbar { width: 14px; height: 4px; opacity: .55; }
 .more-rows > summary { margin-top: 4px; cursor: pointer; font-size: 11px; color: var(--orca-muted-foreground); }
 /* the Cache tab: the hit rate's area, time away's paired bars, the compaction chips and the hints */
 [data-chart] [data-area] path { fill: var(--spy-s1); fill-opacity: .16; stroke: none; }
