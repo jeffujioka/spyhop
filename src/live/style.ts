@@ -192,12 +192,13 @@ svg.donut circle { fill: none; stroke: var(--k); stroke-width: 6; }
 [data-part="model"] { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: 7em; font-size: 10.5px; text-align: center; }
 [data-part="model"] svg.donut { width: 44px; height: 44px; }
 [data-part="model"] svg.donut circle { stroke-width: 7; }
-/* Cache's picked repo: a column per miss cause, its count over a track it fills from the bottom
-   as its count is of the most, in the repo's colour, and the cause's name under it. */
-.causes { display: flex; align-items: flex-start; gap: 8px; }
-.causes .cause { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; gap: 2px; min-width: 0; font-size: 10.5px; text-align: center; }
-.causes .track { display: flex; align-items: flex-end; width: 18px; height: 44px; }
-.causes .track i { display: block; width: 100%; min-height: 1px; border-radius: 2px 2px 0 0; background: var(--k); }
+/* Cache's and Health's picked repo: a column per miss cause or failure type, its count over a
+   track it fills from the bottom as its count is of the most, in the repo's colour, and the
+   cause's or type's name under it. */
+.columns { display: flex; align-items: flex-start; gap: 8px; }
+.columns .column { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; gap: 2px; min-width: 0; font-size: 10.5px; text-align: center; }
+.columns .track { display: flex; align-items: flex-end; width: 18px; height: 44px; }
+.columns .track i { display: block; width: 100%; min-height: 1px; border-radius: 2px 2px 0 0; background: var(--k); }
 .box .head { margin-bottom: 4px; }
 .box .head .muted { font-size: 11px; }
 /* a list of model names, long ones: the name above its figures, each row a name line and a figures line */
@@ -237,6 +238,8 @@ section[data-part="figure"] {
 section[data-part="figure"] > .num { display: block; font-size: 17px; font-weight: 650; }
 [data-chart^="range-"] path { stroke: var(--spy-s1); stroke-width: 1.5; }
 [data-chart^="range-"] path[data-key] { stroke-width: 4; }
+/* each line of a band of several lines, such as Health's reply times, in its own colour */
+[data-chart^="range-"] g[data-layer] > path { stroke: var(--k); }
 /* the Trace: each lane's spans on one time axis; each sub-agent's row set in by its depth */
 [data-chart^="lane-"] { height: 12px; margin-top: 2px; }
 [data-chart^="lane-"] rect { fill: var(--spy-s1); }

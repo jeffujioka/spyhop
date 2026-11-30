@@ -345,6 +345,12 @@ test('the Cache tab end to end', async () => {
   assert.ok(lines.some(([alias, ...rest]) => alias === 'devbox' && /sqlite3'? '?-readonly/.test(rest.at(-1)!)), JSON.stringify(lines));
 });
 
+// The class of each layer of the band `band` of the chart `chart`, by the layer's name.
+const layersOf = (chart: string, band: string) =>
+  parts(chart, 'data-layer')
+    .filter((layer) => attr(layer, 'data-band') === band)
+    .map((layer) => [attr(layer, 'data-layer'), attr(layer, 'class')]);
+
 test('Cache cold starts stacked by repo', async () => {
   // seven repos, costliest first, each a git folder whose origin is the repo, each costing its
   // figure in one call on 25 November; on 26 November `pub/level5`, the costliest, `jeffujioka`,
@@ -378,11 +384,6 @@ test('Cache cold starts stacked by repo', async () => {
   });
   await caughtUp(home);
 
-  // the class of each layer of the band `band` of the chart `chart`, by the layer's name
-  const layersOf = (chart: string, band: string) =>
-    parts(chart, 'data-layer')
-      .filter((layer) => attr(layer, 'data-band') === band)
-      .map((layer) => [attr(layer, 'data-layer'), attr(layer, 'class')]);
   await opened.openTab('spend', 'week');
   const spendColours = new Map(layersOf(parts(opened.html(), 'data-chart', 'range-cost')[0], 'repo') as [string, string][]);
   await opened.openTab('cache');
@@ -395,6 +396,54 @@ test('Cache cold starts stacked by repo', async () => {
   assert.deepEqual(cold.map(([, kind]) => kind), ['k-s1', 'k-s3', 'k-others']);
   const days = parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'cold').map((point) => attr(point, 'data-key'));
   assert.match(text(parts(html, 'data-box')[days.indexOf('2026-11-26')]), /^26 November Cache hit rate 0% Cold starts 20 pub\/level5 12 jeffujioka 5 others 3$/);
+});
+
+test('Health failed calls stacked by repo', async () => {
+  // seven repos, costliest first, each a git folder whose origin is the repo, each costing its
+  // figure in one call on 25 November; on 26 November `pub/level5`, the costliest, has 9 failed
+  // calls and `pub/sandbox`, the cheapest, 2
+  const repos: [string, number, number][] = [
+    ['https://host/pub/level5.git', 1000, 9],
+    ['https://host/pub/agentic-sdlc.git', 500, 0],
+    ['https://host/jeffujioka.git', 300, 0],
+    ['https://host/services/mbconfighubservice.git', 200, 0],
+    ['https://host/jeffujioka/spyhop.git', 100, 0],
+    ['https://host/pub/tiny.git', 50, 0],
+    ['https://host/pub/sandbox.git', 10, 2],
+  ];
+  let home = '';
+  const opened = await openLive([], {
+    now: CLOCK,
+    prepare: (made) => {
+      home = made;
+      repos.forEach(([repo, cost, failed], i) => {
+        const folder = join(home, `repo-${i}`);
+        const calls: OmpCall[] = [
+          { at: on('2026-11-25', '09:00'), output: 100, cost },
+          ...Array.from({ length: failed }, (_, k): OmpCall => ({ at: on('2026-11-26', '08:00') + k * 60_000, stop: 'error', error: '500 Internal Server Error' })),
+        ];
+        ompSession(home, folder, { title: repo, calls });
+        execFileSync('git', ['init', '-q'], { cwd: folder });
+        execFileSync('git', ['remote', 'add', 'origin', repo], { cwd: folder });
+      });
+    },
+  });
+  await caughtUp(home);
+
+  await opened.openTab('spend', 'week');
+  const spendColours = new Map(layersOf(parts(opened.html(), 'data-chart', 'range-cost')[0], 'repo') as [string, string][]);
+  await opened.openTab('health');
+  const html = opened.html();
+  const [chart] = parts(html, 'data-chart', 'range-failed');
+
+  const failed = layersOf(chart, 'failed');
+  assert.deepEqual(failed.map(([name]) => name), ['https://host/pub/level5.git', 'others']);
+  assert.deepEqual(failed, failed.map(([name]) => [name, spendColours.get(name!)]));
+  assert.deepEqual(failed.map(([, kind]) => kind), ['k-s1', 'k-others']);
+  // the failed calls over the band of their share of the calls
+  assert.deepEqual(parts(html, 'data-band-name').map((name) => attr(name, 'data-band-name')).slice(0, 2), ['failed', 'rate']);
+  const days = parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'failed').map((point) => attr(point, 'data-key'));
+  assert.match(text(parts(html, 'data-box')[days.indexOf('2026-11-26')]), /^26 November Failed calls 11 pub\/level5 9 others 2 Share of calls 100%/);
 });
 
 test("Picked repo's cost per call and context per call", async () => {

@@ -250,16 +250,16 @@ it leaves out (`This leaves out Claude Code, which logs no retries.`). Each time
 (Week, Month, Year) has the axis values, time marks, crosshair, readout and keys of Live's charts,
 with a day or, for Year, a month as its points; its readout, fixed under the chart as the session
 chart's is, gives the point's day or month and, per band, the value of each series there, a name
-whole. Where a chart has two bands (Cache, Health), they share one axis of days or months, each
-has a scale of its own and its title at its top left, and one line crosses both. A click on a
+whole. Where a chart has more than one band (Cache, Health), they share one axis of days or
+months, each has a scale of its own and its title at its top left, and one line crosses them all. A click on a
 time chart pins the day, or month for Year, nearest the pointer, as does Enter on the focused
 chart for the point its line is on: the line and readout stay there whatever the pointer or the
 arrow keys do, the readout marked `pinned · Esc or click the day again` (`the month again`).
 A click on the pinned point, Enter on it or Escape lets it go, Escape leaving the line and
 readout on it; a click on another point pins that one. Until a point is shown the readout says
 `Point at the chart, or focus it and use ← and →, to read a day; click it or press Enter to pin
-it.` Under the pinned point's box the Spend and Cache tabs' readouts give its breakdown by repo
-(see Spend and Cache). A refresh keeps the pin and the repo picked in it; another tab or range lets
+it.` Under the pinned point's box the Spend, Cache and Health tabs' readouts give its breakdown by
+repo (see Spend, Cache and Health). A refresh keeps the pin and the repo picked in it; another tab or range lets
 them go, as does a refresh whose chart no longer holds the pinned point. Every range tab starts
 with the same two lines when they apply:
 
@@ -377,16 +377,28 @@ Tiles first:
   one of them logged none).
 - **Thinking tokens**, compact, the exact count in its title (`n/a` when no model logged any).
 
-Then, in a range with a failed call (otherwise a line says `No failed model calls in this range`):
+Then, a line `No failed model calls in this range` when the range has no failed call, and:
 
-- **Failures over time** (Week, Month and Year; Day has none): one chart of two bands on one axis
-  of days or months: the failed calls of each as stacked columns by type, and under them the share
-  of the model calls that failed, a line on a scale of its own that fits the rate (a tenth of a
-  percent is not drawn from 0 to 100%), a gap where a day has no call. A type keeps
-  its colour in the chart and in the list by type, and the columns total the failed figure.
-- **Failed by type**, **Failed by Orca host** and **Failed by provider**, most calls first, as
-  bars with the count and its share (a host or provider list names six rows and sums the rest
-  as `others`).
+- **Failures over time** (Week, Month and Year; Day has none), in a range with a failed call or
+  a reply time: one chart of up to three bands on one axis of days or months. In a range with a
+  failed call, its top band stacks the failed calls of each day by repo: the range's five
+  costliest repos that had a failed call, each in its colour of the Spend tab's chart, and
+  `others`, the columns totalling the failed figure; under it, `Share of calls`, the share of the
+  model calls that failed, a line on a scale of its own that fits the rate (a tenth of a percent
+  is not drawn from 0 to 100%), a gap where a day has no call. In a range with a reply time, its
+  `Reply time` band draws two lines, the typical (median) and the slow (95th percentile) reply
+  time of each day, every model's calls that ended without failure together, on a scale of
+  times. A pinned day, or month, gives under its box a donut of its failed calls by repo: its five
+  costliest repos that had one, most failed calls first, each in its colour of the Spend tab, one
+  that is not among the range's five in the grey of `others`, then `others`; its legend gives each
+  repo's failed calls. Pressing a repo picks it, as on the Spend tab; the picked repo's line reads
+  `Failed calls of <repo> by type · its failure rate <rate>`, its failed calls that day over its
+  calls, the failed ones too, over a column per failure type it had, most first, each with its
+  count, in the repo's colour and named as `Failed by type` names it. A pinned day without a
+  failed call reads `No failed model calls on this day`.
+- In a range with a failed call, **Failed by type**, **Failed by Orca host** and **Failed by
+  provider**, most calls first, as bars with the count and its share (a host or provider list
+  names six rows and sums the rest as `others`); a type keeps its colour in the list by type.
 
 And, for every model:
 

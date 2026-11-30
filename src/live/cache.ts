@@ -14,7 +14,7 @@
 import { formatCompact, formatCost, formatCount, formatPercent, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
 import type { CacheDay, CacheView, Num, Range, RangeAnswer, RepoChart } from '../protocol.ts';
-import { daysChart, repoDonut } from './charts.ts';
+import { daysChart, repoColumns } from './charts.ts';
 import { type BarRow, barList, chip, deltaChip, emptyState, esc, kindOf, num, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
 
 // Each miss cause: how a row names it, what happened, as a hint says it after the cold starts it
@@ -86,32 +86,24 @@ function coldStarts({ causes, costLeftOut }: CacheView) {
 }
 
 // The breakdown of the pinned day or month `day` (a `unit`) of a chart whose repo series are
-// `series`: its donut of cold starts by repo (repoDonut), `picked` the repo picked; then the
-// picked repo's line, with its hit rate, over a column per miss cause it had, most first (equal
-// ones in the causes' order), each with its count and as tall as its count is of the most, in the
-// repo's colour. `No cold starts on this day` (or month) when no repo had one.
+// `series` (repoColumns): its donut of cold starts by repo, `picked` the repo picked; then the
+// picked repo's line, with its hit rate, over a column per miss cause it had. `No cold starts on
+// this day` (or month) when no repo had one.
 function breakdown({ repos }: CacheDay, unit: string, series: RepoChart['series'], picked: string | null) {
-  if (repos.length === 0) return `<p data-part="nothing" class="muted">No cold starts on this ${unit}</p>`;
-  const ring = repoDonut(
-    `Cold starts of the ${unit} by repo`,
-    repos.map(({ name, short, cold }) => ({ name, short, value: cold, amount: formatCount(cold) })),
+  return repoColumns(
+    repos,
+    {
+      label: `Cold starts of the ${unit} by repo`,
+      nothing: `No cold starts on this ${unit}`,
+      part: 'cause',
+      figure: 'cold',
+      value: ({ cold }) => cold,
+      line: ({ short, hitRate }) => `Cold starts of ${esc(short)} by cause · its hit rate <span class="num">${esc(formatPercent(hitRate))}</span>`,
+      columns: ({ causes }) => causes.map(({ cause, cold }) => ({ name: CAUSES[cause]?.name ?? cause, count: cold })),
+    },
     series,
     picked,
   );
-  const repo = repos.find(({ name }) => name === ring.picked);
-  if (!repo) return ring.html;
-  const line = `<div data-part="picked-line" title="${esc(repo.name)}">Cold starts of ${esc(repo.short)} by cause · its hit rate <span class="num">${esc(formatPercent(repo.hitRate))}</span></div>`;
-  const ranked = [...repo.causes].sort((a, b) => b.cold - a.cold);
-  const most = ranked[0]?.cold ?? 0;
-  const columns = ranked.map(({ cause, cold }) => {
-    const name = CAUSES[cause]?.name ?? cause;
-    return (
-      `<div data-part="cause" class="cause" title="${esc(name)}">${num('cause-cold', formatCount(cold))}` +
-      `<span class="track"><i data-part="cause-bar" class="${ring.kind}" style="height:${+((cold / most) * 100).toFixed(1)}%"></i></span>` +
-      `<span data-part="cause-name" class="muted">${esc(name)}</span></div>`
-    );
-  });
-  return `${ring.html}${line}<div data-part="causes" class="causes">${columns.join('')}</div>`;
 }
 
 // The hit rate and the cold starts over time as one chart of two bands on one axis of days or

@@ -235,6 +235,16 @@ export type CacheRepo = { name: string; short: string; cold: number; hitRate: Nu
 // start, most cold starts first, then `others` when another had one.
 export type CacheDay = RepoDay<CacheRepo>;
 
+// A repo of the breakdown of a day or month of the Health tab (HealthView `days`), by its full
+// `name` and its `short` name (`others` sums the rest): its failed calls, its failure `rate` (its
+// failed calls over every model call it made, the failed ones too) and its failed calls of each
+// type it had, in the order of the types, each named as HealthView `byType` names it.
+export type HealthRepo = { name: string; short: string; failed: number; rate: Num; types: { type: string; failed: number }[] };
+
+// The breakdown of a day or month of the Health tab: its five costliest repos that had a failed
+// call, most failed calls first, then `others` when another had one.
+export type HealthDay = RepoDay<HealthRepo>;
+
 // The Spend tab of a range (src/history/views.ts), over every session the history store holds,
 // sub-agents included: its cost (n/a when a model call of it logged none), tokens and model calls,
 // and its cost by day or month, null for Day; `parts`: its cost by day or month by cost part, an
@@ -316,11 +326,15 @@ export type CacheView = {
 // same length (Day: yesterday; Week and Month: the 7 or 30 days before; Year: the twelve months
 // before) and the change against it as a share of it (0.5 is 50% up), n/a when the previous period
 // holds no line or no failed call, or the figure is n/a; `chart`: the failed calls by day or month
-// stacked by type, only the types that failed in the range, in the order of the types, each bucket's
-// total the sum of its values and all of them the failed figure, null for Day; `rates`: the failure
-// rate of each bucket of `chart`, same keys and order (failed over the calls made, the failed ones
-// too, n/a for a bucket with no call), null exactly when `chart` is; `retries`: the model
-// calls that failed and then succeeded on a retry, `retriesLeftOut`: the harnesses that log none;
+// stacked by repo, each bucket's total the sum of its values and all of them the failed figure,
+// null for Day; `rates`: the failure rate of each bucket of `chart`, same keys and order (failed
+// over the calls made, the failed ones too, n/a for a bucket with no call), null exactly when
+// `chart` is; `days`: the breakdown by repo of each bucket of `chart`, same keys and order, null
+// exactly when `chart` is; `replyTimes`: the `typical` (median) and `slow` (95th percentile) reply time in ms
+// of the calls of each bucket of `chart` that ended without failure, every model together, same
+// keys and order, both n/a for a bucket without such a call, null exactly when `chart` is;
+// `retries`: the model calls that failed and then succeeded on a retry, `retriesLeftOut`: the
+// harnesses that log none;
 // per model, slowest first (equal by model name), the `typical` (median) and `slow` (95th
 // percentile) reply time in ms of the calls that ended without failure, with the model's `short`
 // name and `provider` chip as the Spend tab's models have, and the places `from` and `to` of those
@@ -337,8 +351,10 @@ export type HealthView = {
   rate: Num;
   previousFailed: Num;
   change: Num;
-  chart: SpendChart | null;
+  chart: RepoChart | null;
   rates: RangePoint[] | null;
+  days: HealthDay[] | null;
+  replyTimes: { key: string; typical: Num; slow: Num }[] | null;
   byType: { name: string; count: number }[];
   byHost: { name: string; count: number }[];
   byProvider: { name: string; count: number }[];

@@ -89,6 +89,16 @@ describe('history store', () => {
     ]);
   });
 
+  test("each day's reply times add up every model, repo and Orca host", async () => {
+    const s = await open();
+    const line = (day: string, model: string, replies: Record<string, number>) => ({ day, model, figures: figuresOf({ calls: 1 }), replies });
+    s.saveRead(fileOf('/a.jsonl', 'local'), { session: 's', repo: 'a', lines: [line('2026-11-26', 'm', { 3: 2 }), line('2026-11-27', 'm', { 3: 1 })], restarted: false });
+    s.saveRead(fileOf('/a.jsonl', 'machine:bs'), { session: 't', repo: 'b', lines: [line('2026-11-26', 'n', { 3: 1, 5: 4 })], restarted: false });
+
+    expect(s.dailyReplies('2026-11-26', '2026-11-28')).toEqual(new Map([['2026-11-26', new Map([[3, 3], [5, 4]])], ['2026-11-27', new Map([[3, 1]])]]));
+    expect(s.dailyReplies('2026-11-27', '2026-11-27')).toEqual(new Map([['2026-11-27', new Map([[3, 1]])]]));
+  });
+
   test('a state reads back as it was saved', async () => {
     const s = await open();
     const state = { byModel: new Map([['m', { cost: NaN, calls: 2 }]]), cwd: '/home/u/proj', last: undefined };

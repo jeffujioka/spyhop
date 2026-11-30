@@ -529,7 +529,7 @@ const COLUMN_MAX = 26;
 
 // The height of a chart of one band, and of a band of a chart of several, by its kind.
 const SINGLE_HEIGHT = 130;
-const BAND_HEIGHTS = { share: 64, stack: 100 } as const;
+const BAND_HEIGHTS = { share: 64, stack: 100, lines: 64 } as const;
 
 // The values a share band's scale may start from when it is `floor`ed, highest first: a share that
 // never falls under 90% or 80% is drawn on the scale of the top tenth or fifth, else on one from
@@ -548,29 +548,33 @@ const shareText = (v: number) => (v > 0 && v < 0.0005 ? '<0.1%' : `${Number((v *
 // `share`, a line of shares from 0 to 1 filled down to its scale, one point per day or month of
 // `points`; `stack`, columns of `chart` stacked by series, as `format` writes a value in a box and
 // `label` on the scale, with the classes `colours` of the series' colours in place of those of
-// their order, so that a series keeps its colour when another has none.
+// their order, so that a series keeps its colour when another has none; `lines`, a line of each
+// of `lines` (`name` its name), each in the colour of its order, one point per day or month of its
+// `points`, on one scale from 0, as `format` writes a value in a box and `label` on the scale.
 export type DayBand =
   | { kind: 'share'; name: string; title: string; points: RangePoint[]; floor?: boolean }
-  | { kind: 'stack'; name: string; title: string; chart: SpendChart; format: (v: number) => string; label: (v: number, step: number) => string; colours?: string[] };
+  | { kind: 'stack'; name: string; title: string; chart: SpendChart; format: (v: number) => string; label: (v: number, step: number) => string; colours?: string[] }
+  | { kind: 'lines'; name: string; title: string; lines: { name: string; points: RangePoint[] }[]; format: (v: number) => string; label: (v: number, step: number) => string };
 
 // The chart over time of a range tab (`range-<name>`): a point per day (`YYYY-MM-DD`) or month
 // (`YYYY-MM`), oldest first, in each of its `bands`, one over another on one axis of time, as the
 // session chart's bands are on one of model calls. A band has a round scale of its own and, with
-// several, its title at the top left of it; a point of a share band is a dot on its line, and one
-// whose share is n/a has no dot and breaks the line; a point of a stack band is a column, its
+// several, its title at the top left of it; a point of a share or a lines band is a dot on its
+// line, and one whose value is n/a has no dot and breaks the line; a point of a stack band is a column, its
 // series each a block in the colour of its place (`k-s1`.., `k-others`), the first at the bottom
 // (n/a drawn no block). At most five of the points are marked under it (`22 Nov`, `Dec`). One
 // crosshair crosses all the bands, and the readout under the chart gives, for the point it is on,
-// its day or month and a group per band: the share, or the total and each series' value, a name
-// whole. A point carries its key, its value and the local start of its day or month (`data-key`,
-// `data-v` and `data-t`), under its band's name (`data-band`). A stack
-// band has a key of each series' name with its colour under the chart. The point of the key
+// its day or month and a group per band: the share, the total and each series' value, a name
+// whole, or each line's value. A point carries its key, its value and the local start of its day
+// or month (`data-key`, `data-v` and `data-t`), under its band's name (`data-band`). A stack or a
+// lines band has a key of each series' or line's name with its colour under the chart. The point of the key
 // `pinned`, when the chart has it, is the pinned day or month: the chart carries its key
 // (`data-pinned`), for the page to keep the crosshair on it, its box ends with the mark that says
 // how to let it go, and the readout gives `breakdown` under the box (`data-part="breakdown"`, by
 // the key, `data-day`). '' without a point.
 export function daysChart(name: string, bands: DayBand[], pinned: string | null = null, breakdown = ''): string {
-  const keys = (bands[0]?.kind === 'share' ? bands[0].points : (bands[0]?.chart.points ?? [])).map(({ key }) => key);
+  const first = bands[0];
+  const keys = (!first ? [] : first.kind === 'share' ? first.points : first.kind === 'lines' ? first.lines[0].points : first.chart.points).map(({ key }) => key);
   if (keys.length === 0) return '';
   const days = keys[0].length === 10;
   const times = keys.map((key) => {
@@ -580,6 +584,17 @@ export function daysChart(name: string, bands: DayBand[], pinned: string | null 
   const slot = WIDTH / keys.length;
   const centre = (i: number) => at(slot * (i + 0.5));
   const known = (v: Num) => (v === 'n/a' ? 0 : v);
+  // the line through `points` at the y `y` gives each value, at the x of its slot: `xy` each
+  // point's place (null for one n/a), `line` the path, broken at a point n/a, and `dots` each
+  // point's dot, of the attribute `mark` (none drawn for one n/a)
+  const lineOf = (points: RangePoint[], y: (v: number) => number, mark: string) => {
+    const xy = points.map(({ v }, i) => (v === 'n/a' ? null : `${centre(i)} ${y(v)}`));
+    return {
+      xy,
+      line: xy.flatMap((point, i) => (point === null ? [] : [`${xy[i - 1] ? 'L' : 'M'}${point}`])).join(' '),
+      dots: points.map(({ key, v }, i) => `<path${mark} data-key="${key}" data-t="${times[i]}" data-v="${v === 'n/a' ? v : valueText(v)}"${xy[i] ? ` d="M${xy[i]} L${xy[i]}"` : ''}/>`).join(''),
+    };
+  };
   const multi = bands.length > 1;
   let used = 0;
   const frames = bands.map(({ kind }) => {
@@ -599,7 +614,7 @@ export function daysChart(name: string, bands: DayBand[], pinned: string | null 
       const found = points.flatMap(({ v }) => (v === 'n/a' ? [] : [v]));
       const base = band.floor ? (SHARE_BASES.find((from) => Math.min(...found) >= from) ?? 0) : 0;
       const scale = scaleOf(h, band.floor ? 1 - base : Math.max(0, ...found), shareLabel, { ...frame, base });
-      const xy = points.map(({ v }, i) => (v === 'n/a' ? null : `${centre(i)} ${scale.y(v)}`));
+      const { xy, line, dots } = lineOf(points, scale.y, mark);
       // each run of points without a gap, drawn as a closed path down to the scale's lowest line when it has two or more
       const runs: number[][] = [];
       points.forEach(({ v }, i) => {
@@ -614,14 +629,29 @@ export function daysChart(name: string, bands: DayBand[], pinned: string | null 
         .filter((run) => run.length > 1)
         .map((run) => `<path d="M${centre(run[0])} ${floor} ${run.map((i) => `L${xy[i]}`).join(' ')} L${centre(run.at(-1)!)} ${floor} Z"/>`)
         .join('')}</g>`;
-      const line = xy.flatMap((point, i) => (point === null ? [] : [`${xy[i - 1] ? 'L' : 'M'}${point}`])).join(' ');
-      const dots = points.map(({ key, v }, i) => `<path${mark} data-key="${key}" data-t="${times[i]}" data-v="${v === 'n/a' ? v : valueText(v)}"${xy[i] ? ` d="M${xy[i]} L${xy[i]}"` : ''}/>`).join('');
       return {
         scale,
         svg: `${scale.lines}${area}<path d="${line}"/>${dots}`,
         dots: (i: number) => { const v = points[i].v; return v === 'n/a' ? [] : [{ y: scale.y(v), kind: '' }]; },
         group: (i: number): Group => ({ title: band.title, total: points[i].v === 'n/a' ? 'n/a' : shareText(points[i].v), rows: [] }),
         key: '',
+      };
+    }
+    if (band.kind === 'lines') {
+      const scale = scaleOf(h, Math.max(0, ...band.lines.flatMap(({ points }) => points.map(({ v }) => known(v)))), band.label, frame);
+      const kinds = band.lines.map((_, k) => kindOf(k));
+      const svg = band.lines
+        .map(({ name: own, points }, k) => {
+          const { line, dots } = lineOf(points, scale.y, mark);
+          return `<g data-layer="${esc(own)}"${mark} class="${kinds[k]}"><path data-line d="${line}"/>${dots}</g>`;
+        })
+        .join('');
+      return {
+        scale,
+        svg: `${scale.lines}${svg}`,
+        dots: (i: number) => band.lines.flatMap(({ points }, k) => { const v = points[i].v; return v === 'n/a' ? [] : [{ y: scale.y(v), kind: kinds[k] }]; }),
+        group: (i: number): Group => ({ title: band.title, rows: band.lines.map(({ name: own, points }, k): Row => [own, orNa(points[i].v, band.format), kinds[k]]) }),
+        key: band.lines.map(({ name: own }, k) => `<span><i class="${kinds[k]}"></i>${esc(own)}</span>`).join(''),
       };
     }
     const { series, points } = band.chart;
@@ -740,6 +770,39 @@ export function repoDonut(label: string, repos: { name: string; short: string; v
   const ring = donut('repo', label, repos.map(({ name, value }, i) => ({ name, value, kind: kinds[i] })));
   const kind = kinds[repos.findIndex(({ name }) => name === chosen)] ?? 'k-others';
   return { html: `<div class="donut-row">${ring}<div data-part="legend" class="legend">${entries.join('')}</div></div>`, picked: chosen, kind };
+}
+
+// The breakdown by repo of a pinned day or month of a count, `repos` most first, `others` last:
+// the paragraph `nothing` (`data-part="nothing"`) when it has no repo; else their donut by their
+// `value` (repoDonut, named `label`, its legend writing each value as a count), `picked` the repo
+// picked in it, then the picked repo's `line` (`data-part="picked-line"`, markup) over a column
+// (`data-part=<part>`) per one of its `columns`, most first (equal ones in their order), each with
+// its count (`data-figure=<part>-<figure>`), a bar (`<part>-bar`) as tall as its count is of the
+// most, in the repo's colour, and its name (`<part>-name`).
+export function repoColumns<Repo extends { name: string; short: string }>(
+  repos: Repo[],
+  { label, nothing, part, figure, value, line, columns }: { label: string; nothing: string; part: string; figure: string; value: (repo: Repo) => number; line: (repo: Repo) => string; columns: (repo: Repo) => { name: string; count: number }[] },
+  series: RepoChart['series'],
+  picked: string | null,
+): string {
+  if (repos.length === 0) return `<p data-part="nothing" class="muted">${esc(nothing)}</p>`;
+  const ring = repoDonut(
+    label,
+    repos.map((repo) => ({ name: repo.name, short: repo.short, value: value(repo), amount: formatCount(value(repo)) })),
+    series,
+    picked,
+  );
+  const repo = repos.find(({ name }) => name === ring.picked);
+  if (!repo) return ring.html;
+  const ranked = [...columns(repo)].sort((a, b) => b.count - a.count);
+  const most = ranked[0]?.count ?? 0;
+  const drawn = ranked.map(
+    ({ name, count }) =>
+      `<div data-part="${part}" class="column" title="${esc(name)}">${num(`${part}-${figure}`, formatCount(count))}` +
+      `<span class="track"><i data-part="${part}-bar" class="${ring.kind}" style="height:${+((count / most) * 100).toFixed(1)}%"></i></span>` +
+      `<span data-part="${part}-name" class="muted">${esc(name)}</span></div>`,
+  );
+  return `${ring.html}<div data-part="picked-line" title="${esc(repo.name)}">${line(repo)}</div><div data-part="${part}s" class="columns">${drawn.join('')}</div>`;
 }
 
 // The bars of the sub-agents `agents`, in their order, each on its own line of one time axis that

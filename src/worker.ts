@@ -99,6 +99,8 @@ const HEALTH_NA: HealthView = {
   change: 'n/a',
   chart: null,
   rates: null,
+  days: null,
+  replyTimes: null,
   byType: [],
   byHost: [],
   byProvider: [],

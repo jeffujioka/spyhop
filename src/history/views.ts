@@ -5,7 +5,7 @@ import { CREDIT_USD, lineRates } from '../core/copilot-prices.js';
 import { rangeDays } from '../core/days.js';
 import { AWAY_BANDS, cap, MISS_CAUSES } from '../core/insights.js';
 import { FAILURE_TYPES, replyQuantile } from '../core/reply-times.js';
-import type { CacheRepo, CacheView, CostlySession, HealthView, Num, Range, RangePoint, RepoChart, SpendChart, SpendRepo, SpendRow, SpendView } from '../protocol.ts';
+import type { CacheRepo, CacheView, CostlySession, HealthRepo, HealthView, Num, Range, RangePoint, RepoChart, SpendChart, SpendRepo, SpendRow, SpendView } from '../protocol.ts';
 import type { DailyLine, Store } from './store.ts';
 
 // How many of the costliest sessions the Spend tab lists.
@@ -155,17 +155,27 @@ const STACKED = 5;
 // repos of every range tab's chart.
 const reposOf = (lines: DailyLine[]) => costBy(lines, (line) => line.repo, (repo) => ({ short: shortRepo(repo), provider: null }));
 
+// The daily lines `lines` of each of the days or months `points`, by its key, `bucketOf` giving a
+// line its key; a line of none of them is left out.
+function linesByPoint(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string) {
+  const found = new Map<string, DailyLine[]>(points.map((key) => [key, []]));
+  for (const line of lines) found.get(bucketOf(line))?.push(line);
+  return found;
+}
+
 // A figure of `lines` over time stacked by repo: see RepoChart. `points` are the keys of the days
 // or months, `bucketOf` gives a line its key, `repos` are the range's repos, costliest first
-// (reposOf), and `add` adds a line's figure to a sum. The named repos are the STACKED costliest
-// that cost anything (n/a too), each at its place among them; a series is a named repo whose
-// figure in the range is not 0, by its short name, then `others`, which sums the rest when one of
-// them has any.
-function stackOf(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string, repos: SpendRow[], add: (sum: Num, line: DailyLine) => Num): RepoChart {
+// (reposOf), and `add` adds a line's figure to a sum: a count's sum is a number, a cost's may be
+// n/a. The named repos are the STACKED costliest that cost anything (n/a too), each at its place
+// among them; a series is a named repo whose figure in the range is not 0, by its short name,
+// then `others`, which sums the rest when one of them has any.
+function stackOf<V extends Num>(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string, repos: SpendRow[], add: (sum: V, line: DailyLine) => V): RepoChart {
+  // the sum of none of the figure, which is a sum of either kind
+  const none = 0 as V;
   const named = repos.slice(0, STACKED).filter(({ cost }) => cost !== 0);
   const place = new Map(named.map(({ name }, i) => [name, i]));
-  const sums = new Map<string, Num>();
-  for (const line of lines) sums.set(line.repo, add(sums.get(line.repo) ?? 0, line));
+  const sums = new Map<string, V>();
+  for (const line of lines) sums.set(line.repo, add(sums.get(line.repo) ?? none, line));
   const shown = named.filter(({ name }) => (sums.get(name) ?? 0) !== 0);
   const others = [...sums].some(([repo, sum]) => !place.has(repo) && sum !== 0);
   const series = [
@@ -173,7 +183,7 @@ function stackOf(lines: DailyLine[], points: string[], bucketOf: (line: DailyLin
     ...(others ? [{ name: 'others', short: 'others', provider: null, place: null }] : []),
   ];
   const slot = new Map(shown.map(({ name }, i) => [name, i]));
-  const buckets = new Map<string, { total: Num; values: Num[] }>(points.map((key) => [key, { total: 0, values: series.map(() => 0 as Num) }]));
+  const buckets = new Map<string, { total: V; values: V[] }>(points.map((key) => [key, { total: none, values: series.map(() => none) }]));
   for (const line of lines) {
     const bucket = buckets.get(bucketOf(line));
     if (!bucket) continue;
@@ -256,8 +266,7 @@ export function spendView(store: Store, range: Range, now: number, places: Place
   }
   const byRepo = reposOf(lines);
   const bucketOf = (line: DailyLine) => (by === 'month' ? line.day.slice(0, 7) : line.day);
-  const buckets = new Map<string, DailyLine[]>(points.map((key) => [key, []]));
-  for (const line of lines) buckets.get(bucketOf(line))?.push(line);
+  const buckets = linesByPoint(lines, points, bucketOf);
   const previous = before.reduce<{ cost: Num; tokens: number; calls: number }>(
     (sum, { figures }) => ({ cost: addCost(sum.cost, figures), tokens: sum.tokens + figures.tokens, calls: sum.calls + figures.calls }),
     { cost: 0, tokens: 0, calls: 0 },
@@ -336,21 +345,32 @@ const COLD_NAMES = MISS_CAUSES.map((cause: string) => `cold${cap(cause)}`);
 // The cold starts of every miss cause of `lines`.
 const coldIn = (lines: DailyLine[]) => sumOf(lines, ...COLD_NAMES);
 
-// The breakdown by repo of the daily lines `lines` of one day or month: see CacheDay. The repos
-// are ranked by cost to be named, then by their cold starts, most first, `others` last.
+// The repos of the daily lines `lines` of one day or month that have any of the figure `count`
+// gives a group of lines: ranked by cost to be named (costliestGroups), then by that figure, most
+// first, `others` last; each with its short name, its lines and its `count` of the figure.
+function reposWith(lines: DailyLine[], count: (lines: DailyLine[]) => number) {
+  return costliestGroups(lines, (line) => line.repo, STACKED, (group) => count(group) > 0)
+    .map(({ name, lines: of }) => ({ name, short: shortRepo(name), lines: of, count: count(of) }))
+    .sort((a, b) => Number(a.name === 'others') - Number(b.name === 'others') || b.count - a.count);
+}
+
+// Each of `keys` that `lines` have any of the figure of, `figureOf` naming it, in their order,
+// with that figure's sum as its `count`.
+const countsOf = (lines: DailyLine[], keys: string[], figureOf: (key: string) => string) =>
+  keys.flatMap((key) => {
+    const count = sumOf(lines, figureOf(key));
+    return count === 0 ? [] : [{ key, count }];
+  });
+
+// The breakdown by repo of the daily lines `lines` of one day or month: see CacheDay.
 function coldBreakdownOf(lines: DailyLine[]): CacheRepo[] {
-  return costliestGroups(lines, (line) => line.repo, STACKED, (group) => coldIn(group) > 0)
-    .map(({ name, lines: of }) => ({
-      name,
-      short: shortRepo(name),
-      cold: coldIn(of),
-      hitRate: hitRateOf(of),
-      causes: MISS_CAUSES.flatMap((cause: string) => {
-        const cold = sumOf(of, `cold${cap(cause)}`);
-        return cold === 0 ? [] : [{ cause, cold }];
-      }),
-    }))
-    .sort((a, b) => Number(a.name === 'others') - Number(b.name === 'others') || b.cold - a.cold);
+  return reposWith(lines, coldIn).map(({ name, short, lines: of, count }) => ({
+    name,
+    short,
+    cold: count,
+    hitRate: hitRateOf(of),
+    causes: countsOf(of, MISS_CAUSES, (cause) => `cold${cap(cause)}`).map(({ key, count: cold }) => ({ cause: key, cold })),
+  }));
 }
 
 // The Cache tab of `range` as of the epoch ms `now`: see CacheView.
@@ -360,8 +380,7 @@ export function cacheView(store: Store, range: Range, now: number): CacheView {
   const bucketOf = (line: DailyLine) => (by === 'month' ? line.day.slice(0, 7) : line.day);
   const { causes, count, tokens, cost } = coldOf(lines);
   const was = coldOf(before);
-  const days = new Map<string, DailyLine[]>(points.map((key) => [key, []]));
-  for (const line of lines) days.get(bucketOf(line))?.push(line);
+  const days = linesByPoint(lines, points, bucketOf);
   const total = (name: string) => sumOf(lines, name);
   const unpricedNames = MISS_CAUSES.map((cause: string) => `coldUnpriced${cap(cause)}`);
   const hitRate = hitRateOf(lines);
@@ -381,7 +400,7 @@ export function cacheView(store: Store, range: Range, now: number): CacheView {
     compactions: { idle: total('compactionsIdle'), full: total('compactionsFull'), manual: total('compactionsManual'), inferred: total('compactionsInferred') },
     parts: partsOf(lines),
     cold: { count, tokens, cost },
-    stack: by === null ? null : stackOf(lines, points, bucketOf, reposOf(lines), (sum, line) => (sum as number) + coldIn([line])),
+    stack: by === null ? null : stackOf(lines, points, bucketOf, reposOf(lines), (sum: number, line) => sum + coldIn([line])),
     days: by === null ? null : points.map((key) => ({ key, repos: coldBreakdownOf(days.get(key)!) })),
     previous: { hitRate: hitRateBefore },
     deltas: {
@@ -458,40 +477,45 @@ function replyAxis(times: number[]) {
   return { axis: { ticks: ticks.map((ms) => ({ ms, at: at(ms) })) }, at };
 }
 
-// The failures of `lines` per bucket (`bucketOf` gives a line its key of `points`) stacked by type:
-// see HealthView's chart. Only the types that failed make a series.
-function failureStack(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string): SpendChart {
-  const names = FAILURE_TYPES.map((type: string) => TYPE_NAMES[type] ?? type);
-  const columns = FAILURE_TYPES.map((type: string) => `fail${cap(type)}`);
-  const buckets = new Map(points.map((key) => [key, columns.map(() => 0)]));
-  for (const line of lines) {
-    const bucket = buckets.get(bucketOf(line));
-    if (bucket) columns.forEach((column: string, i: number) => (bucket[i] += line.figures[column]));
+// The typical (median) and slow (95th percentile) reply time of the model calls of each bucket of
+// `points`, every model together, from `daily`, the replies of each day by bucket (the store's
+// `dailyReplies`), `bucketOf` giving a day its key: see HealthView's replyTimes. n/a for both in a
+// bucket without a reply.
+function replyTimesOf(daily: Map<string, Map<number, number>>, points: string[], bucketOf: (day: string) => string) {
+  const buckets = new Map(points.map((key) => [key, new Map<number, number>()]));
+  for (const [day, counts] of daily) {
+    const sums = buckets.get(bucketOf(day));
+    if (sums) for (const [bucket, count] of counts) sums.set(bucket, (sums.get(bucket) ?? 0) + count);
   }
-  const used = columns.map((_: string, i: number) => i).filter((i: number) => [...buckets.values()].some((values) => values[i] > 0));
-  return {
-    series: used.map((i: number) => ({ name: names[i], short: names[i], provider: null })),
-    points: points.map((key) => {
-      const values = used.map((i: number) => buckets.get(key)![i]);
-      return { key, total: values.reduce((sum: number, v: number) => sum + v, 0), values };
-    }),
-  };
+  return points.map((key): { key: string; typical: Num; slow: Num } => {
+    const counts = buckets.get(key)!;
+    return { key, typical: replyQuantile(counts, 0.5) ?? 'n/a', slow: replyQuantile(counts, 0.95) ?? 'n/a' };
+  });
 }
 
-// The failure rate per bucket of `points`: see HealthView's rates. n/a for a bucket with no call.
-function failureRates(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string): RangePoint[] {
-  const buckets = new Map(points.map((key) => [key, { failed: 0, calls: 0 }]));
-  for (const line of lines) {
-    const bucket = buckets.get(bucketOf(line));
-    if (!bucket) continue;
-    const failed = FAILURE_TYPES.reduce((sum: number, type: string) => sum + line.figures[`fail${cap(type)}`], 0);
-    bucket.failed += failed;
-    bucket.calls += line.figures.calls + failed;
-  }
-  return points.map((key) => {
-    const { failed, calls } = buckets.get(key)!;
-    return { key, v: calls === 0 ? 'n/a' : failed / calls };
-  });
+// The names of the figures of the failed calls of each type.
+const FAIL_NAMES = FAILURE_TYPES.map((type: string) => `fail${cap(type)}`);
+
+// The failed calls of every type of `lines`.
+const failedIn = (lines: DailyLine[]) => sumOf(lines, ...FAIL_NAMES);
+
+// The failure rate of `lines`: their failed calls over every model call made, the failed ones
+// too; n/a without a call.
+function failureRateOf(lines: DailyLine[]): Num {
+  const failed = failedIn(lines);
+  const calls = sumOf(lines, 'calls') + failed;
+  return calls === 0 ? 'n/a' : failed / calls;
+}
+
+// The breakdown by repo of the daily lines `lines` of one day or month: see HealthDay.
+function failedBreakdownOf(lines: DailyLine[]): HealthRepo[] {
+  return reposWith(lines, failedIn).map(({ name, short, lines: of, count }) => ({
+    name,
+    short,
+    failed: count,
+    rate: failureRateOf(of),
+    types: countsOf(of, FAILURE_TYPES, (type) => `fail${cap(type)}`).map(({ key, count: failed }) => ({ type: TYPE_NAMES[key] ?? key, failed })),
+  }));
 }
 
 // The Health tab of `range` as of the epoch ms `now`: see HealthView. `places` names the Orca
@@ -499,7 +523,9 @@ function failureRates(lines: DailyLine[], points: string[], bucketOf: (line: Dai
 export function healthView(store: Store, range: Range, now: number, places: Places | null): HealthView {
   const { by, points, first, last, lines } = linesOf(store, range, now);
   const before = linesOf(store, range, beforeNow(range, now)).lines;
-  const failures = FAILURE_TYPES.map((type: string) => `fail${cap(type)}`);
+  // the key of the day `day` among `points`: its month for a Year
+  const dayKey = (day: string) => (by === 'month' ? day.slice(0, 7) : day);
+  const days = linesByPoint(lines, points, (line) => dayKey(line.day));
   const models = sumsBy(lines, (line) => line.model, 'calls', 'cutCalls', 'cutCost', 'cutCostNa', 'thinkingCalls', 'thinkingTokens');
   const found = [...store.replies(first, last)].flatMap(([model, counts]) => {
     const typical = replyQuantile(counts, 0.5);
@@ -509,9 +535,9 @@ export function healthView(store: Store, range: Range, now: number, places: Plac
   const replies = found
     .map(({ model, typical, slow }) => ({ model, ...modelParts(model), typical, slow, from: at(typical), to: at(slow) }))
     .sort((a, b) => b.slow - a.slow || a.model.localeCompare(b.model));
-  const failed = sumOf(lines, ...failures);
+  const failed = failedIn(lines);
   const calls = sumOf(lines, 'calls') + failed;
-  const previousFailed = sumOf(before, ...failures);
+  const previousFailed = failedIn(before);
   const cutCost: Num = [...models.values()].some((sum) => sum.cutCostNa > 0) ? 'n/a' : [...models.values()].reduce((sum, row) => sum + row.cutCost, 0);
   const thinkingRows = [...models.values()].filter((sum) => sum.thinkingCalls > 0);
   return {
@@ -521,11 +547,13 @@ export function healthView(store: Store, range: Range, now: number, places: Plac
     // a period with no line is not a period of 0
     previousFailed: before.length > 0 ? previousFailed : 'n/a',
     change: before.length > 0 ? changeOf(failed, previousFailed) : 'n/a',
-    chart: by === null ? null : failureStack(lines, points, (line) => (by === 'month' ? line.day.slice(0, 7) : line.day)),
-    rates: by === null ? null : failureRates(lines, points, (line) => (by === 'month' ? line.day.slice(0, 7) : line.day)),
-    byType: ranked(FAILURE_TYPES.map((type: string, i: number) => [TYPE_NAMES[type] ?? type, sumOf(lines, failures[i])] as [string, number])),
-    byHost: failedBy(lines, (line) => (places ? places.hostName(line.host) : line.host), failures),
-    byProvider: failedBy(lines, (line) => providerOf(line.model), failures),
+    chart: by === null ? null : stackOf(lines, points, (line) => dayKey(line.day), reposOf(lines), (sum: number, line) => sum + failedIn([line])),
+    rates: by === null ? null : points.map((key) => ({ key, v: failureRateOf(days.get(key)!) })),
+    days: by === null ? null : points.map((key) => ({ key, repos: failedBreakdownOf(days.get(key)!) })),
+    replyTimes: by === null ? null : replyTimesOf(store.dailyReplies(first, last), points, dayKey),
+    byType: ranked(FAILURE_TYPES.map((type: string, i: number) => [TYPE_NAMES[type] ?? type, sumOf(lines, FAIL_NAMES[i])] as [string, number])),
+    byHost: failedBy(lines, (line) => (places ? places.hostName(line.host) : line.host), FAIL_NAMES),
+    byProvider: failedBy(lines, (line) => providerOf(line.model), FAIL_NAMES),
     retries: sumOf(lines, 'retries'),
     retriesLeftOut: leftOutOf(lines, (line) => line.harness === 'claude'),
     replies,
