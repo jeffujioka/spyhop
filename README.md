@@ -197,7 +197,9 @@ reaches the band's highest value; the values of the lines at one and two steps a
 the chart at its left. No two units share a scale. The Context band's scale fits its highest bar,
 in tokens, and with a window gives each line's share of it too (`100k · 10%`); the lines at 75%
 and 90% of the window, with their key, are drawn only when that scale reaches them. The cost
-bands' scales are in dollars, to as many decimals as a step under a cent needs. Under the burn
+bands' scales are in dollars: to the cent, or to as many decimals as a step under a cent needs;
+from a step of $1 in whole dollars (`$500`), and from $1,000 in thousands (`$1k`, `$1.5k`), so
+that a label fits on one line beside the chart. Under the burn
 rate chart are at most five times of day at round marks, at the smallest step of 1, 2, 5, 10, 15
 or 30 minutes, 1, 2, 3, 6 or 12 hours, or whole days, that keeps them to five; a span with no
 such mark gets its first and last times. Under the session chart, whose bars are spaced per model
@@ -249,8 +251,17 @@ it leaves out (`This leaves out Claude Code, which logs no retries.`). Each time
 with a day or, for Year, a month as its points; its readout, fixed under the chart as the session
 chart's is, gives the point's day or month and, per band, the value of each series there, a name
 whole. Where a chart has two bands (Cache, Health), they share one axis of days or months, each
-has a scale of its own and its title at its top left, and one line crosses both. Every range tab
-starts with the same two lines when they apply:
+has a scale of its own and its title at its top left, and one line crosses both. A click on a
+time chart pins the day, or month for Year, nearest the pointer, as does Enter on the focused
+chart for the point its line is on: the line and readout stay there whatever the pointer or the
+arrow keys do, the readout marked `pinned · Esc or click the day again` (`the month again`).
+A click on the pinned point, Enter on it or Escape lets it go, Escape leaving the line and
+readout on it; a click on another point pins that one. Until a point is shown the readout says
+`Point at the chart, or focus it and use ← and →, to read a day; click it or press Enter to pin
+it.` Under the pinned point's box the Spend tab's readout gives its breakdown by repo (see
+Spend). A refresh keeps the pin and the repo picked in it; another tab or range lets
+them go, as does a refresh whose chart no longer holds the pinned point. Every range tab starts
+with the same two lines when they apply:
 
 - **Reading history: `<host>, <harness>, <n>%`**, a thin progress bar with that line, while a
   catch-up reads an Orca host's harness that was never read through, such as on the first
@@ -279,10 +290,25 @@ Tiles first:
 
 Then:
 
-- **Cost over time**, for Week, Month and Year: what each day cost, or each month for Year, as
-  stacked columns of the five costliest models of the range and `others`; its readout gives the
-  day's total and each model's cost. Day has no chart. An empty range draws the tiles and says `Nothing
-  in this range yet`.
+- **Cost over time**, for Week, Month and Year: what each day cost, or each month for Year, in
+  two bands on one time axis. `Cost, by repo` stacks the columns of the five costliest repos
+  of the range, by their short names, and `others`; `Cost, by cost part (estimate)` stacks the
+  same columns by what they paid for: cold-start rewrites, other cache writes, cache reads,
+  input not cached, output and `not split`, each in its colour, input not cached and `not
+  split` only where they are not 0. The parts are an estimate: a daily line's tokens at its
+  model's base rates of the Copilot price table, scaled to add up to its cost, and a line whose
+  model the table does not price is `not split`. The readout gives the day's total and each
+  repo's cost, then each part's. A pinned day, or month, gives under its box a donut of its cost
+  by repo: its five costliest, each in its colour of the chart, one that is not among the
+  range's five in the grey of `others`, then `others`; its legend gives each repo's cost (`n/a`,
+  with no slice, when a call of it logged none). Pressing a repo in the legend picks it, the
+  first picked until another is (`others` cannot be); the picked repo's line reads `<repo> ·
+  <cost> · <cost per call> per call · <tokens> tokens of context per call · by model:`, the
+  context being the prompt tokens read from the cache, written to it and sent not cached, then
+  a donut per model of it, its four costliest and `others`, each titled by its id without the
+  provider and split by cost part, with a key of the parts. A pinned day with no cost reads
+  `Nothing on this day`. Day has no chart. An empty range draws the tiles and says `Nothing in
+  this range yet`.
 - **By repo, By model, By harness**: the range's cost by each as ranked bars, costliest first,
   the six costliest named and the rest summed as `others`, each with its share of the list. A
   repo is named by its origin's `owner/name` or its folder's last part, a model by its id with

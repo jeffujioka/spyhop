@@ -5,7 +5,7 @@ import { CREDIT_USD, lineRates } from '../core/copilot-prices.js';
 import { rangeDays } from '../core/days.js';
 import { AWAY_BANDS, cap, MISS_CAUSES } from '../core/insights.js';
 import { FAILURE_TYPES, replyQuantile } from '../core/reply-times.js';
-import type { CacheView, CostlySession, HealthView, Num, Range, RangePoint, SpendChart, SpendRow, SpendView } from '../protocol.ts';
+import type { CacheView, CostlySession, HealthView, Num, Range, RangePoint, SpendChart, SpendRepo, SpendRow, SpendView } from '../protocol.ts';
 import type { DailyLine, Store } from './store.ts';
 
 // How many of the costliest sessions the Spend tab lists.
@@ -54,6 +54,10 @@ function costPartsOf(line: DailyLine): number[] | null {
   return [cold, ...others.map((usd) => (usd * rest) / estimate), 0];
 }
 
+// `into`, the cost by cost part in the order of COST_PARTS, with that of the daily line `line`
+// (costPartsOf) added: nothing when a model call of it logged no cost.
+const addParts = (into: number[], line: DailyLine) => costPartsOf(line)?.forEach((usd, i) => (into[i] += usd));
+
 // The cost over time of `lines` by cost part (costPartsOf), as a chart stacks it: `points` are the
 // keys of the days or months, and `bucketOf` gives a line its key; a point's total is its cost.
 function partsStack(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string): SpendChart {
@@ -62,7 +66,7 @@ function partsStack(lines: DailyLine[], points: string[], bucketOf: (line: Daily
     const bucket = buckets.get(bucketOf(line));
     if (!bucket) continue;
     bucket.total = addCost(bucket.total, line.figures);
-    costPartsOf(line)?.forEach((usd, i) => (bucket.values[i] += usd));
+    addParts(bucket.values, line);
   }
   return { series: COST_PARTS, points: points.map((key) => ({ key, ...buckets.get(key)! })) };
 }
@@ -144,31 +148,75 @@ const changeOf = (now: Num, before: Num): Num => (now === 'n/a' || before === 'n
 // The sum of the readable cost of `lines`, a cost n/a counted as far as it was read.
 const readableCost = (lines: DailyLine[]) => lines.reduce((sum, { figures }) => sum + figures.cost, 0);
 
-// The most models the stacked chart names, the rest being summed as `others`.
+// The most repos the stacked chart names, the rest being summed as `others`.
 const STACKED = 5;
 
-// The cost over time of `lines` stacked by model: see SpendChart. `points` are the keys of the
-// days or months, and `bucketOf` gives a line its key.
-function stackOf(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string, models: SpendRow[]): SpendChart {
-  const named = models.slice(0, STACKED);
-  const others = models.length > STACKED;
+// The cost over time of `lines` stacked by repo: see SpendChart. `points` are the keys of the
+// days or months, `bucketOf` gives a line its key, and `repos` are the range's repos, costliest
+// first: the STACKED costliest that cost anything (n/a too) are named, by their short names, and
+// `others` sums the rest when one of them cost anything.
+function stackOf(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string, repos: SpendRow[]): SpendChart {
+  const named = repos.slice(0, STACKED).filter(({ cost }) => cost !== 0);
+  const others = repos.slice(STACKED).some(({ cost }) => cost !== 0);
   const series = [...named.map(({ name, short, provider }) => ({ name, short, provider })), ...(others ? [{ name: 'others', short: 'others', provider: null }] : [])];
   const slot = new Map(named.map(({ name }, i) => [name, i]));
   const buckets = new Map<string, { total: Num; values: Num[] }>(points.map((key) => [key, { total: 0, values: series.map(() => 0 as Num) }]));
   for (const line of lines) {
     const bucket = buckets.get(bucketOf(line));
     if (!bucket) continue;
-    const i = slot.get(line.model) ?? series.length - 1;
     bucket.total = addCost(bucket.total, line.figures);
-    bucket.values[i] = addCost(bucket.values[i], line.figures);
+    // a line of a repo neither named nor in `others` cost nothing
+    const i = slot.get(line.repo) ?? (others ? series.length - 1 : -1);
+    if (i >= 0) bucket.values[i] = addCost(bucket.values[i], line.figures);
   }
   return { series, points: points.map((key) => ({ key, ...buckets.get(key)! })) };
 }
 
+// The most models a repo of a day's or month's breakdown names, the rest being summed as `others`.
+const DAY_MODELS = 4;
+
+// The cost of `lines`: n/a once a model call of them logged none.
+const costOf = (lines: DailyLine[]) => lines.reduce<Num>((sum, { figures }) => addCost(sum, figures), 0);
+
+// The daily lines `lines` grouped by the key `keyOf` gives each, ranked as costBy ranks them: the
+// `named` costliest that cost anything a group each, by its key, then the rest that cost anything
+// as one group `others`.
+function costliestGroups(lines: DailyLine[], keyOf: (line: DailyLine) => string, named: number) {
+  const rows = costBy(lines, keyOf).filter(({ cost }) => cost !== 0);
+  const groups = new Map<string, DailyLine[]>(rows.map(({ name }) => [name, []]));
+  for (const line of lines) groups.get(keyOf(line))?.push(line);
+  const rest = rows.slice(named);
+  return [
+    ...rows.slice(0, named).map(({ name }) => ({ name, lines: groups.get(name)! })),
+    ...(rest.length === 0 ? [] : [{ name: 'others', lines: rest.flatMap(({ name }) => groups.get(name)!) }]),
+  ];
+}
+
+// The breakdown by repo of the daily lines `lines` of one day or month: see SpendDay. A repo's
+// models are named by their ids without the provider.
+function breakdownOf(lines: DailyLine[]): SpendRepo[] {
+  return costliestGroups(lines, (line) => line.repo, STACKED).map(({ name, lines: of }) => {
+    const cost = costOf(of);
+    const calls = sumOf(of, 'calls');
+    return {
+      name,
+      short: shortRepo(name),
+      cost,
+      perCall: calls === 0 || cost === 'n/a' ? 'n/a' : cost / calls,
+      contextPerCall: calls === 0 ? 'n/a' : sumOf(of, 'read', 'write', 'uncached') / calls,
+      models: costliestGroups(of, (line) => line.model, DAY_MODELS).map(({ name: model, lines: used }) => {
+        const parts = COST_PARTS.map(() => 0);
+        for (const line of used) addParts(parts, line);
+        return { name: model, short: modelParts(model).short, cost: costOf(used), parts };
+      }),
+    };
+  });
+}
+
 // The Spend tab of `range` as of the epoch ms `now`: the cost, tokens and model calls of every
 // daily line of its days, the cost n/a when a model call logged none, and its cost by each day or
-// month of the range stacked by its five costliest models and by cost part (partsStack), none for
-// Day; its cost by repo, model
+// month of the range stacked by its five costliest repos (stackOf) and by cost part (partsStack),
+// with each one's breakdown by repo (breakdownOf), none for Day; its cost by repo, model
 // and harness (named as a card names it, with short names and shares), its costliest sessions
 // (`places` names their hosts and the Live cards of those a card shows; none without `places`),
 // the side calls' cost and share of the cost, the Copilot calls' share of the cost, and how the
@@ -188,8 +236,10 @@ export function spendView(store: Store, range: Range, now: number, places: Place
     copilot += figures.copilotCost;
     cost = addCost(cost, figures);
   }
-  const byModel = costBy(lines, (line) => line.model, modelParts);
+  const byRepo = costBy(lines, (line) => line.repo, (repo) => ({ short: shortRepo(repo), provider: null }));
   const bucketOf = (line: DailyLine) => (by === 'month' ? line.day.slice(0, 7) : line.day);
+  const buckets = new Map<string, DailyLine[]>(points.map((key) => [key, []]));
+  for (const line of lines) buckets.get(bucketOf(line))?.push(line);
   const previous = before.reduce<{ cost: Num; tokens: number; calls: number }>(
     (sum, { figures }) => ({ cost: addCost(sum.cost, figures), tokens: sum.tokens + figures.tokens, calls: sum.calls + figures.calls }),
     { cost: 0, tokens: 0, calls: 0 },
@@ -200,10 +250,11 @@ export function spendView(store: Store, range: Range, now: number, places: Place
     cost,
     tokens,
     calls,
-    chart: by === null ? null : stackOf(lines, points, bucketOf, byModel),
+    chart: by === null ? null : stackOf(lines, points, bucketOf, byRepo),
     parts: by === null ? null : partsStack(lines, points, bucketOf),
-    byRepo: costBy(lines, (line) => line.repo, (repo) => ({ short: shortRepo(repo), provider: null })),
-    byModel,
+    days: by === null ? null : points.map((key) => ({ key, repos: breakdownOf(buckets.get(key)!) })),
+    byRepo,
+    byModel: costBy(lines, (line) => line.model, modelParts),
     byHarness: costBy(lines, (line) => HARNESS_NAMES[line.harness] ?? line.harness),
     costliest: places ? costliest(store, first, last, places) : [],
     sideCost,

@@ -87,15 +87,15 @@ function coldStarts({ causes, costLeftOut }: CacheView) {
 // The hit rate and the cold starts over time as one chart of two bands on one axis of days or
 // months: the hit rate when it is known on a day, on a scale that starts at 80% or 90% when it
 // never falls under it, and the cold starts stacked by cause when the range has more than one
-// day or month and a cold start; '' when it has neither.
-function overTime({ range, chart, stack }: { range: Range; chart: CacheView['chart']; stack: CacheView['stack'] }) {
+// day or month and a cold start, with the day or month `pinned` pinned; '' when it has neither.
+function overTime({ range, chart, stack, pinned }: { range: Range; chart: CacheView['chart']; stack: CacheView['stack']; pinned: string | null }) {
   const rate = chart?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'hitRate', title: 'Cache hit rate', points: chart, floor: true }] : [];
   const cold =
     stack && stack.points.length >= 2 && stack.series.length > 0
       ? [{ kind: 'stack' as const, name: 'cold', title: 'Cold starts', chart: stack, format: formatCount, label: (v: number) => formatCount(+v.toFixed(1)), colours: stack.series.map(({ name }) => CAUSES[name]?.kind ?? 'k-others') }]
       : [];
   const bands = [...rate, ...cold];
-  return bands.length === 0 ? '' : titled('Cache over time', range === 'year' ? 'The cache hit rate and how many cold starts, by cause, each month had' : 'The cache hit rate and how many cold starts, by cause, each day had', daysChart('cache', bands));
+  return bands.length === 0 ? '' : titled('Cache over time', range === 'year' ? 'The cache hit rate and how many cold starts, by cause, each month had' : 'The cache hit rate and how many cold starts, by cause, each day had', daysChart('cache', bands, pinned));
 }
 
 // The returns by their time away: a row each with how many returns, how many found the cache
@@ -148,11 +148,12 @@ function hints({ causes }: CacheView) {
   return found.length === 0 ? '' : titled('Hints', 'What caused cold starts that could have been avoided, and what avoiding them would have saved', found.join(''));
 }
 
-// The Cache tab of `answer`; '' when it holds no Cache tab.
-export function cacheTab({ range, cache, notRead, progress }: RangeAnswer): string {
+// The Cache tab of `answer`, with the day or month `pinned` pinned on its chart when given; ''
+// when it holds no Cache tab.
+export function cacheTab({ range, cache, notRead, progress }: RangeAnswer, pinned: string | null = null): string {
   if (!cache) return '';
   const head = readNotes({ notRead, progress }) + tiles(range, cache);
   const empty = cache.hitRate === NA && cache.cold.count === 0 && cache.away.every(({ returns }) => returns === 0) && [cache.compactions.idle, cache.compactions.full, cache.compactions.manual].every((count) => count === 0);
   if (empty) return head + emptyState();
-  return `${head}${overTime({ range, chart: cache.chart, stack: cache.stack })}${coldStarts(cache)}${timeAway(cache)}${compactionKinds(cache)}${hints(cache)}`;
+  return `${head}${overTime({ range, chart: cache.chart, stack: cache.stack, pinned })}${coldStarts(cache)}${timeAway(cache)}${compactionKinds(cache)}${hints(cache)}`;
 }

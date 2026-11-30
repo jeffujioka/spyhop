@@ -40,8 +40,8 @@ test('Round scale of the burn rate chart', async () => {
   const { lines, labels } = axesOf(burn);
   assert.deepEqual(lines, [0, 5, 10]);
   assert.deepEqual(labels, [
-    [5, '$5.00/h'],
-    [10, '$10.00/h'],
+    [5, '$5/h'],
+    [10, '$10/h'],
   ]);
 });
 

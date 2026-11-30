@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { spendTab } from '../../src/live/spend.ts';
 import { setEnv } from '../helpers/env.ts';
 import { rangeOf } from '../helpers/history.ts';
 import { ompSession, spent, type OmpCall } from '../helpers/live.ts';
@@ -24,8 +25,23 @@ const spentOn = (costs: Record<string, number>) => (home: string) =>
 // The cost chart over time of the Spend tab `html`, undefined when it has none.
 const costChartOf = (html: string) => parts(html, 'data-chart', 'range-cost')[0];
 
-// Each point of the chart `chart`: its key and its value.
-const pointsOf = (chart: string) => parts(chart, 'data-key').map((point) => [attr(point, 'data-key'), Number(attr(point, 'data-v'))]);
+// Each point of the band `band` (`repo` when not given) of the chart `chart`: its key and its value.
+const pointsOf = (chart: string, band = 'repo') =>
+  parts(chart, 'data-key')
+    .filter((point) => attr(point, 'data-band') === band)
+    .map((point) => [attr(point, 'data-key'), Number(attr(point, 'data-v'))]);
+
+// The Cost over time figure of the Spend tab `html`.
+const overTimeOf = (html: string) => parts(html, 'data-part', 'figure').filter((titled) => costChartOf(titled) !== undefined)[0];
+
+// The names of the key of each band of the Spend tab `html`'s cost over time, top to bottom.
+const keysOf = (html: string) => parts(overTimeOf(html), 'class', 'row key muted').map((row) => parts(row, 'title').map(text));
+
+// The readout's box of the day `day` (YYYY-MM-DD) of the Spend tab `html`, as text.
+const boxOf = (html: string, day: string) => {
+  const days = pointsOf(costChartOf(html)).map(([key]) => key);
+  return text(parts(html, 'data-box')[days.indexOf(day)]);
+};
 
 test('Week by day', async () => {
   const { html } = await rangeOf([], {
@@ -59,15 +75,23 @@ test('Week by day', async () => {
 // Epoch ms of `hhmm` UTC on the tests' day, 2026-11-28.
 const today = (hhmm: string) => Date.parse(`2026-11-28T${hhmm}:00.000Z`);
 
-// Writes, for each repo of `costs`, an omp session in a git folder whose origin is that repo,
-// which logs one model call of its cost at 12:00 UTC on 2026-11-27.
-const reposSpent = (costs: Record<string, number>) => (home: string) =>
-  Object.entries(costs).forEach(([repo, usd], i) => {
+// Writes, for each repo of `days` (day YYYY-MM-DD -> repo -> cost), an omp session in a git folder
+// whose origin is that repo, which logs one model call of each of its costs at 12:00 UTC on its
+// day.
+const reposSpentOn = (days: Record<string, Record<string, number>>) => (home: string) => {
+  const repos = [...new Set(Object.values(days).flatMap((costs) => Object.keys(costs)))];
+  repos.forEach((repo, i) => {
     const folder = join(home, `repo-${i}`);
-    ompSession(home, folder, { title: repo, calls: [spent(usd, Date.parse('2026-11-27T12:00:00.000Z'))] });
+    const calls = Object.entries(days).flatMap(([day, costs]) => (repo in costs ? [spent(costs[repo], Date.parse(`${day}T12:00:00.000Z`))] : []));
+    ompSession(home, folder, { title: repo, calls });
     execFileSync('git', ['init', '-q'], { cwd: folder });
     execFileSync('git', ['remote', 'add', 'origin', repo], { cwd: folder });
   });
+};
+
+// Writes, for each repo of `costs`, an omp session in a git folder whose origin is that repo,
+// which logs one model call of its cost at 12:00 UTC on 2026-11-27.
+const reposSpent = (costs: Record<string, number>) => reposSpentOn({ '2026-11-27': costs });
 
 test('Eight repos', async () => {
   const costs = { r1: 8, r2: 7, r3: 6, r4: 5, r5: 4, r6: 3, r7: 2, r8: 1 };
@@ -75,6 +99,91 @@ test('Eight repos', async () => {
 
   assert.deepEqual(barsOf(html, 'repo'), ['r1 $8.00', 'r2 $7.00', 'r3 $6.00', 'r4 $5.00', 'r5 $4.00', 'r6 $3.00', 'others $3.00']);
   assert.deepEqual(barsOf(html, 'harness'), ['omp $36.00']);
+});
+
+test('Cost by repo stacks the five costliest repos and others', async () => {
+  const costs = { r1: 70, r2: 60, r3: 50, r4: 40, r5: 30, r6: 20, r7: 10 };
+  const { html } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: reposSpent(costs) });
+
+  assert.deepEqual(keysOf(html)[0], ['r1', 'r2', 'r3', 'r4', 'r5', 'others']);
+  const layers = parts(costChartOf(html), 'data-layer').filter((layer) => attr(layer, 'data-band') === 'repo');
+  assert.deepEqual(
+    layers.map((layer) => [attr(layer, 'data-layer'), attr(layer, 'class')]),
+    [
+      ['r1', 'k-s1'],
+      ['r2', 'k-s2'],
+      ['r3', 'k-s3'],
+      ['r4', 'k-s4'],
+      ['r5', 'k-s5'],
+      ['others', 'k-others'],
+    ],
+  );
+  assert.match(boxOf(html, '2026-11-27'), /^27 November Cost, by repo \$280\.00 r1 \$70\.00 r2 \$60\.00 r3 \$50\.00 r4 \$40\.00 r5 \$30\.00 others \$30\.00 Cost, by cost part \(estimate\)/);
+  // a day no repo spent on gives no repo
+  assert.match(boxOf(html, '2026-11-26'), /^26 November Cost, by repo \$0\.00 Cost, by cost part \(estimate\) \$0\.00$/);
+});
+
+test("Spend's lists stay beside the chart by repo", async () => {
+  const opus = { provider: 'anthropic', model: 'claude-opus-5.5', output: 100 };
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5.5', output: 100 };
+  const at = Date.parse('2026-11-27T12:00:00.000Z');
+  const prepare = (home: string) =>
+    ['https://host/pub/level5.git', 'git@host:jeffujioka/spyhop.git'].forEach((repo, i) => {
+      const folder = join(home, `repo-${i}`);
+      ompSession(home, folder, { title: `session ${i}`, calls: [{ ...opus, at, cost: 2 - i }, { ...sonnet, at: at + 1, cost: 1 }] });
+      execFileSync('git', ['init', '-q'], { cwd: folder });
+      execFileSync('git', ['remote', 'add', 'origin', repo], { cwd: folder });
+    });
+  const { html } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare });
+
+  assert.deepEqual(barsOf(html, 'repo'), ['https://host/pub/level5.git $3.00', 'git@host:jeffujioka/spyhop.git $2.00']);
+  assert.deepEqual(barsOf(html, 'model'), ['anthropic/claude-opus-5.5 $3.00', 'anthropic/claude-sonnet-5.5 $2.00']);
+  assert.deepEqual(barsOf(html, 'harness'), ['omp $5.00']);
+  assert.equal(parts(parts(html, 'data-list', 'costliest')[0] ?? '', 'data-part', 'costly').length, 2);
+  // the chart's series are the repos, none a model
+  const series = parts(costChartOf(html), 'data-layer').filter((layer) => attr(layer, 'data-band') === 'repo').map((layer) => attr(layer, 'data-layer'));
+  assert.deepEqual(series, ['https://host/pub/level5.git', 'git@host:jeffujioka/spyhop.git']);
+  assert.deepEqual(keysOf(html)[0], ['pub/level5', 'jeffujioka/spyhop']);
+});
+
+// The Copilot price table of the cost part tests: a model whose cache reads, writes, input not
+// cached and output each cost.
+const PRICES = { 'claude-opus-5.5': { input: 500, cachedInput: 50, cacheWrite: 625, output: 2500, tiers: [] } };
+// A Copilot call on the day `day` (YYYY-MM-DD) of the tokens `tokens`.
+const copilotOn = (day: string, tokens: Partial<OmpCall>): OmpCall => ({ at: Date.parse(`${day}T12:00:00.000Z`), provider: 'github-copilot', model: 'claude-opus-5.5', cost: 0, ...tokens });
+
+test('Spend chart of cost by repo and cost by cost part', async () => {
+  withCopilotPrices(PRICES);
+  const calls = [copilotOn('2026-11-26', { read: 100_000, write: 10_000, output: 2_000 }), copilotOn('2026-11-27', { read: 50_000, output: 1_000 })];
+  const { html } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: (home) => ompSession(home, join(home, 'api'), { title: 'api', calls }) });
+
+  const over = overTimeOf(html);
+  assert.equal(text(parts(over, 'data-title')[0]), 'Cost over time');
+  assert.equal(text(parts(over, 'data-meaning')[0]), 'What each day cost, by repo and by what it paid for');
+  assert.deepEqual(parts(html, 'data-band-name').map(text), ['Cost, by repo', 'Cost, by cost part (estimate)']);
+  assert.deepEqual(keysOf(html)[1], ['cold-start rewrites', 'other cache writes', 'cache reads', 'output']);
+  // each part in its colour
+  const classes = parts(costChartOf(html), 'data-layer').filter((layer) => attr(layer, 'data-band') === 'parts').map((layer) => attr(layer, 'class'));
+  assert.equal(new Set(classes).size, 4);
+  // the parts of a day add up to its cost, which is also the day's cost by repo
+  assert.deepEqual(pointsOf(costChartOf(html), 'parts'), pointsOf(costChartOf(html)));
+  assert.match(boxOf(html, '2026-11-26'), /Cost, by cost part \(estimate\) \$\d+\.\d\d other cache writes \$\d+\.\d\d cache reads \$\d+\.\d\d output \$\d+\.\d\d$/);
+});
+
+test('Input not cached and not split only when there', async () => {
+  withCopilotPrices(PRICES);
+  const calls = [
+    copilotOn('2026-11-25', { read: 100_000, output: 1_000 }),
+    copilotOn('2026-11-26', { uncached: 100_000, output: 1_000 }),
+    { at: Date.parse('2026-11-27T12:00:00.000Z'), provider: 'anthropic', model: 'claude-opus-5-5', output: 100, cost: 0.5 },
+  ];
+  const { html } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: (home) => ompSession(home, join(home, 'api'), { title: 'api', calls }) });
+
+  assert.deepEqual(keysOf(html)[1], ['cold-start rewrites', 'other cache writes', 'cache reads', 'input not cached', 'output', 'not split']);
+  assert.match(boxOf(html, '2026-11-26'), /input not cached \$/);
+  assert.match(boxOf(html, '2026-11-27'), /Cost, by cost part \(estimate\) \$0\.50 not split \$0\.50$/);
+  // a day with neither line gives neither part
+  assert.doesNotMatch(boxOf(html, '2026-11-25'), /input not cached|not split/);
 });
 
 test('a repo with markup is shown as text', async () => {
@@ -137,15 +246,31 @@ test('Year by month', async () => {
 });
 
 test('Cost labels under a cent over a range', async () => {
-  // $0.004 on the top day: a step of $0.002, labelled as Live's cost chart labels it
+  // $0.004 on the top day: a step of $0.002, labelled as Live's cost chart labels it, on the band by repo
   const { html } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: spentOn({ '2026-11-27': 0.001, '2026-11-28': 0.004 }) });
 
   // the tab's one plot, whose labels are laid over its chart
   const [plot] = parts(html, 'data-part', 'plot');
-  const labels = parts(plot, 'data-label').map((label) => [Number(attr(label, 'data-label')), text(label)]);
+  const labels = parts(plot, 'data-label')
+    .filter((label) => attr(label, 'data-band') === 'repo')
+    .map((label) => [Number(attr(label, 'data-label')), text(label)]);
   assert.deepEqual(labels, [
     [0.002, '$0.002'],
     [0.004, '$0.004'],
+  ]);
+});
+
+test('Cost labels of whole dollars and thousands over a range', async () => {
+  // $1,000 on the top day: a step of $500, labelled in whole dollars, its double in thousands
+  const { html } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: spentOn({ '2026-11-27': 1000 }) });
+
+  const [plot] = parts(html, 'data-part', 'plot');
+  const labels = parts(plot, 'data-label')
+    .filter((label) => attr(label, 'data-band') === 'repo')
+    .map((label) => [Number(attr(label, 'data-label')), text(label)]);
+  assert.deepEqual(labels, [
+    [500, '$500'],
+    [1000, '$1k'],
   ]);
 });
 
@@ -174,4 +299,106 @@ test("Day of this computer's time zone", async () => {
   assert.equal(points['2026-11-27'], 0);
   // each point at the start of its day in Berlin
   assert.equal(attr(parts(chart, 'data-key', '2026-11-28')[0], 'data-t'), String(Date.parse('2026-11-27T23:00:00.000Z')));
+});
+
+// The breakdown of the day pinned on the Spend tab `html`, under its readout; undefined when it has none.
+const breakdownOf = (html: string) => parts(html, 'data-part', 'breakdown')[0];
+
+// The entries of the legend of the pinned day's donut by repo in `html`, each its markup.
+const legendOf = (html: string) => parts(parts(breakdownOf(html), 'data-part', 'legend')[0] ?? '', 'data-name');
+
+// The slices of the donut `chart` (`repo`, `model`) in `html`: each its name and the class of its colour.
+const slicesOf = (html: string, chart = 'repo') => parts(parts(html, 'data-chart', `donut-${chart}`)[0] ?? '', 'data-slice').map((slice) => [attr(slice, 'data-slice'), attr(slice, 'class')]);
+
+// The line of the picked repo of the pinned day of `html`, as text.
+const pickedLineOf = (html: string) => text(parts(breakdownOf(html), 'data-part', 'picked-line')[0] ?? '');
+
+test("Pinned day's donut by repo, the first picked", async () => {
+  const costs = {
+    'https://host/pub/level5.git': 1000,
+    'https://host/jeffujioka.git': 150,
+    'https://host/pub/agentic-sdlc.git': 90,
+    'https://host/services/mbconfighubservice.git': 60,
+    'https://host/jeffujioka/spyhop.git': 40,
+    'https://host/pub/tiny.git': 10,
+    'https://host/pub/tinier.git': 5,
+  };
+  const { answer } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: reposSpentOn({ '2026-11-26': costs }) });
+
+  const html = spendTab(answer, '2026-11-26');
+
+  const legend = legendOf(html);
+  assert.deepEqual(legend.map(text), ['pub/level5 $1000.00', 'jeffujioka $150.00', 'pub/agentic-sdlc $90.00', 'services/mbconfighubservice $60.00', 'jeffujioka/spyhop $40.00', 'others $15.00']);
+  // the first is picked, and `others` is no control
+  assert.deepEqual(legend.map((entry) => attr(entry, 'aria-pressed')), ['true', 'false', 'false', 'false', 'false', undefined]);
+  assert.equal(attr(legend[1], 'data-press'), `pick:${encodeURIComponent('https://host/jeffujioka.git')}`);
+  assert.equal(attr(legend[5], 'data-press'), undefined);
+  assert.match(pickedLineOf(html), /^pub\/level5 · \$1000\.00 · /);
+});
+
+test('A donut per model of the picked repo by cost part', async () => {
+  const price = { input: 500, cachedInput: 50, cacheWrite: 625, output: 2500, tiers: [] };
+  withCopilotPrices(Object.fromEntries(['claude-opus-5.5', 'claude-sonnet-5.5', 'kimi-k3', 'claude-haiku-5.5', 'claude-haiku-4.5'].map((model) => [model, price])));
+  const at = Date.parse('2026-11-26T12:00:00.000Z');
+  // at those prices, 10,000,000 tokens read from the cache cost $5.00 and 1,000,000 output $25.00
+  const copilot = (model: string, read: number, output: number, i: number): OmpCall => ({ at: at + i, provider: 'github-copilot', model, read, output, cost: 0 });
+  const calls = [
+    copilot('claude-opus-5.5', 10_000_000, 3_000_000, 0), // $80.00
+    copilot('claude-sonnet-5.5', 10_000_000, 1_000_000, 1), // $30.00
+    { at: at + 2, provider: 'anthropic', model: 'claude-opus-5-5', output: 100, cost: 20 },
+    copilot('kimi-k3', 10_000_000, 200_000, 3), // $10.00
+    copilot('claude-haiku-5.5', 2_000_000, 200_000, 4), // $6.00
+    copilot('claude-haiku-4.5', 2_000_000, 120_000, 5), // $4.00
+  ];
+  const { answer } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: (home) => ompSession(home, join(home, 'jeffujioka'), { title: 'jeffujioka', calls }) });
+
+  const html = spendTab(answer, '2026-11-26');
+
+  assert.match(pickedLineOf(html), /^jeffujioka · \$150\.00 · /);
+  const models = parts(breakdownOf(html), 'data-part', 'model');
+  assert.deepEqual(models.map((model) => text(parts(model, 'data-part', 'model-title')[0])), ['claude-opus-5.5', 'claude-sonnet-5.5', 'claude-opus-5-5', 'kimi-k3', 'others']);
+  // each split by cost part, in the parts' colours; the model the table does not price is not split
+  assert.deepEqual(slicesOf(models[0], 'model'), [['cacheReads', 'k-read'], ['output', 'k-output']]);
+  assert.deepEqual(slicesOf(models[2], 'model'), [['notSplit', 'k-not-split']]);
+  assert.deepEqual(text(parts(breakdownOf(html), 'class', 'row key muted')[0]), 'By cost part (estimate): cache reads output not split');
+});
+
+test("A repo outside the range's five is grey on the donut", async () => {
+  const five = { r1: 100, r2: 100, r3: 100, r4: 100, r5: 100 };
+  const { answer } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: reposSpentOn({ '2026-11-26': { 'https://host/pub/sandbox.git': 5, r1: 3 }, '2026-11-27': five }) });
+
+  const html = spendTab(answer, '2026-11-26');
+
+  assert.deepEqual(answer.spend!.chart!.series.map(({ name }) => name), ['r1', 'r2', 'r3', 'r4', 'r5', 'others']);
+  // pub/sandbox in the grey of `others`, r1 in its colour of the chart
+  const layer = parts(parts(html, 'data-chart', 'range-cost')[0], 'data-layer', 'r1').filter((found) => attr(found, 'data-band') === 'repo')[0];
+  assert.deepEqual(slicesOf(html), [['https://host/pub/sandbox.git', 'k-others'], ['r1', attr(layer, 'class')]]);
+  assert.deepEqual(legendOf(html).map((entry) => attr(parts(entry, 'data-mark')[0], 'class')), ['k-others', 'k-s1']);
+});
+
+test('A pinned repo whose cost is n/a', async () => {
+  const at = Date.parse('2026-11-26T12:00:00.000Z');
+  let unlogged = '';
+  const prepare = (home: string) => {
+    reposSpentOn({ '2026-11-26': { 'https://host/pub/level5.git': 2 } })(home);
+    unlogged = join(home, 'jeffujioka');
+    // a call that logs no cost
+    ompSession(home, unlogged, { title: 'jeffujioka', calls: [{ at, output: 100 }] });
+  };
+  const { answer } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare });
+
+  const html = spendTab(answer, '2026-11-26', unlogged);
+
+  assert.deepEqual(legendOf(html).map(text), ['pub/level5 $2.00', 'jeffujioka n/a']);
+  assert.deepEqual(slicesOf(html).map(([name]) => name), ['https://host/pub/level5.git']);
+  assert.match(pickedLineOf(html), /^jeffujioka · n\/a · n\/a per call · /);
+});
+
+test('A pinned day with no cost draws no donut', async () => {
+  const { answer } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: spentOn({ '2026-11-26': 1 }) });
+
+  const html = spendTab(answer, '2026-11-27');
+
+  assert.equal(text(breakdownOf(html)), 'Nothing on this day');
+  assert.deepEqual(parts(html, 'data-chart').map((chart) => attr(chart, 'data-chart')), ['range-cost']);
 });

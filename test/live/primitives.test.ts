@@ -138,7 +138,7 @@ const spendOf = (some: Partial<SpendView>): RangeAnswer => ({
   progress: null,
   cache: null,
   health: null,
-  spend: { cost: 1, tokens: 1_234_567, calls: 9, chart: null, byRepo: [], byModel: [], byHarness: [], costliest: [], sideCost: 0.5, sources: null, previousCost: 0.5, deltas: { cost: 1, tokens: 'n/a', calls: 0 }, costAtLeast: null, sideShare: 0.5, ...some },
+  spend: { cost: 1, tokens: 1_234_567, calls: 9, chart: null, parts: null, byRepo: [], byModel: [], byHarness: [], costliest: [], sideCost: 0.5, sources: null, previousCost: 0.5, deltas: { cost: 1, tokens: 'n/a', calls: 0 }, costAtLeast: null, sideShare: 0.5, ...some },
 });
 
 test('the Spend tiles: compact tokens with the exact count, the change, the side calls share', () => {

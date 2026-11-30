@@ -156,17 +156,17 @@ describe('the lists', () => {
 });
 
 describe('the stacks of the cost over time', () => {
-  test('the five costliest models and the rest as others, each bucket summing to its cost line', async () => {
-    const costs = { m1: 7, m2: 6, m3: 5, m4: 4, m5: 3, m6: 2, m7: 1 };
+  test('the five costliest repos and the rest as others, each bucket summing to its cost line', async () => {
+    const costs = { r1: 7, r2: 6, r3: 5, r4: 4, r5: 3, r6: 2, r7: 1 };
     const s = await storeWith([
-      ...Object.entries(costs).map(([model, cost]) => ({ day: '2026-11-27', model, cost })),
-      { day: '2026-11-28', model: 'm7', cost: 0.5 },
-      { day: '2026-11-28', model: 'm1', cost: 0.25 },
+      ...Object.entries(costs).map(([repo, cost]) => ({ day: '2026-11-27', repo, cost })),
+      { day: '2026-11-28', repo: 'r7', cost: 0.5 },
+      { day: '2026-11-28', repo: 'r1', cost: 0.25 },
     ]);
 
     const { chart } = spendView(s, 'week', NOW, null);
 
-    assert.deepEqual(chart!.series.map(({ name }) => name), ['m1', 'm2', 'm3', 'm4', 'm5', 'others']);
+    assert.deepEqual(chart!.series.map(({ name }) => name), ['r1', 'r2', 'r3', 'r4', 'r5', 'others']);
     assert.equal(chart!.points.length, 7);
     const day27 = chart!.points.find(({ key }) => key === '2026-11-27')!;
     assert.deepEqual(day27.values, [7, 6, 5, 4, 3, 3]);
@@ -178,11 +178,11 @@ describe('the stacks of the cost over time', () => {
     assert.equal(chart!.points[0].total, 0);
   });
 
-  test('five models or fewer have no others, and a bucket with a cost n/a is n/a in its series and total', async () => {
+  test('five repos or fewer have no others, and a bucket with a cost n/a is n/a in its series and total', async () => {
     const s = await storeWith([
-      { day: '2026-11-27', model: 'a', cost: 2 },
-      { day: '2026-11-27', model: 'b', cost: null },
-      { day: '2026-11-28', model: 'a', cost: 1 },
+      { day: '2026-11-27', repo: 'a', cost: 2 },
+      { day: '2026-11-27', repo: 'b', cost: null },
+      { day: '2026-11-28', repo: 'a', cost: 1 },
     ]);
 
     const { chart } = spendView(s, 'week', NOW, null);
@@ -243,5 +243,39 @@ describe('the cost parts, an estimate', () => {
     const day = parts!.points.at(-1)!;
     close(day.values, [0.5, 1.5, 0.3, 0, 0.3, 0]);
     assert.equal(day.total, 'n/a');
+  });
+});
+
+describe("range answers under Orca's limit", () => {
+  // Orca's limit on a request's answer (MAX_ANSWER_BYTES of scripts/frame-check.sh).
+  const LIMIT = 1_048_576;
+
+  test("A heavy Spend month stays under Orca's limit", async () => {
+    store = await openStore(tempHome());
+    // the 30 days of the Month that ends on 28 November, each with 40 repos of 12 models each
+    const days = Array.from({ length: 30 }, (_, i) => {
+      const at = new Date(2026, 9, 30 + i);
+      return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+    });
+    for (let r = 0; r < 40; r++) {
+      const file = { host: 'local', harness: 'omp', path: `/${r}.jsonl`, pos: 1, size: 1, mtimeMs: 1, version: HISTORY_VERSION, state: null };
+      const lines = days.flatMap((day) =>
+        Array.from({ length: 12 }, (_, m) => ({
+          day,
+          model: `github-copilot/a-model-with-a-long-name-${m}`,
+          figures: figuresOf({ calls: 3, tokens: 30_000, cost: 1 + r + m / 100, read: 20_000, write: 5_000, uncached: 4_000, output: 1_000 }),
+        })),
+      );
+      store.saveRead(file, { session: `s${r}`, repo: `https://git.example.com/a-team-of-${r}/a-service-with-a-long-name-${r}.git`, lines, restarted: false });
+    }
+
+    const view = spendView(store, 'month', NOW, null);
+
+    assert.equal(view.days!.length, 30);
+    for (const { repos } of view.days!) {
+      assert.deepEqual(repos.map(({ name }) => name).slice(5), ['others']);
+      for (const { models } of repos) assert.deepEqual(models.map(({ name }) => name).slice(4), ['others']);
+    }
+    assert.ok(Buffer.byteLength(JSON.stringify(view)) < LIMIT, String(Buffer.byteLength(JSON.stringify(view))));
   });
 });

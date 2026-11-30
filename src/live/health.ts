@@ -124,8 +124,9 @@ function tiles(range: Range, health: HealthView) {
   );
 }
 
-// The Health tab of `answer`; '' when it holds no Health tab.
-export function healthTab({ range, health, notRead, progress }: RangeAnswer): string {
+// The Health tab of `answer`, with the day or month `pinned` pinned on its chart when given; ''
+// when it holds no Health tab.
+export function healthTab({ range, health, notRead, progress }: RangeAnswer, pinned: string | null = null): string {
   if (!health) return '';
   const { failed, chart, rates, byType, byHost, byProvider, cut, thinking } = health;
   const head = readNotes({ notRead, progress }) + tiles(range, health) + leftOut('retries', health.retriesLeftOut, 'no retries');
@@ -138,7 +139,7 @@ export function healthTab({ range, health, notRead, progress }: RangeAnswer): st
           daysChart('failed', [
             { kind: 'stack', name: 'failed', title: 'Failed calls', chart, format: formatCount, label: (v) => (Number.isInteger(v) ? formatCount(v) : ''), colours: chart.series.map(({ name }) => typeKind(name)) },
             ...(rates?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'rate', title: 'Share of calls', points: rates }] : []),
-          ]),
+          ], pinned),
         )
       : '';
   const neutral = () => 'k-others';

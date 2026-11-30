@@ -183,13 +183,15 @@ export type RangePoint = { key: string; v: Num };
 // a row whose cost is n/a); the shares of a list sum to 1.
 export type SpendRow = { name: string; short: string; provider: string | null; cost: Num; share: Num };
 
-// A series of the Spend tab's stacked chart: a model as a row names it, or `others` for the rest.
+// A series of a range tab's stacked chart: its `name`, the `short` name its key and readout give
+// it, and the provider of a model, null for any other series; `others` sums the rest.
 export type StackSeries = { name: string; short: string; provider: string | null };
 
-// The Spend tab's cost over time, stacked: the `series` (the five costliest models of the range,
-// costliest first, then `others` when there are more), and a point per day or month: its `key`,
-// its `total` cost (n/a when a call of it logged none) and the cost of each series in it, in the
-// order of `series` (n/a likewise).
+// A range tab's stacked chart over time: its `series` (for the Spend tab's `chart`, the five
+// costliest repos of the range that cost anything, costliest first, then `others` when another
+// repo cost anything), and a point per day or month: its `key`, its `total` (for a cost, n/a
+// when a call of it logged none) and the value of each series in it, in the order of `series`
+// (n/a likewise).
 export type SpendChart = { series: StackSeries[]; points: { key: string; total: Num; values: Num[] }[] };
 
 // A row of the Spend tab's costliest sessions: the session's id (`<host>\0<harness>\0<main file or
@@ -197,6 +199,24 @@ export type SpendChart = { series: StackSeries[]; points: { key: string; total: 
 // sub-agents'; `card`: the id of the Live card of the session, null for a past session, which has
 // none.
 export type CostlySession = { id: string; title: string; repo: string; repoShort: string; harness: string; host: string; cost: Num; card: string | null };
+
+// A slice of a pinned day's or month's breakdown on the Spend tab: a repo, or a model of a repo,
+// by its full `name` and its `short` name (`others` sums the rest), and its cost (n/a when a model
+// call of it logged none).
+export type SpendSlice = { name: string; short: string; cost: Num };
+
+// A repo of the breakdown of a day or month of the Spend tab (SpendView `days`): its cost per call
+// and context tokens per call (the prompt tokens it read from the cache, wrote to it and sent not
+// cached, over its model calls), each n/a without a call, the cost per call also when the cost is
+// n/a; and its models, its four costliest that cost anything, costliest first, a cost n/a
+// last, then `others` when another cost anything, each with its cost by cost part (an estimate,
+// in the order of SpendView `parts`' series; a line whose model call logged no cost in no part).
+export type SpendRepo = SpendSlice & { perCall: Num; contextPerCall: Num; models: (SpendSlice & { parts: number[] })[] };
+
+// The breakdown by repo of a day or month of the Spend tab's chart, by its key: its five
+// costliest repos that cost anything, costliest first, a cost n/a last, then `others` when
+// another cost anything; no repo when none did.
+export type SpendDay = { key: string; repos: SpendRepo[] };
 
 // The Spend tab of a range (src/history/views.ts), over every session the history store holds,
 // sub-agents included: its cost (n/a when a model call of it logged none), tokens and model calls,
@@ -214,14 +234,15 @@ export type CostlySession = { id: string; title: string; repo: string; repoShort
 // as a share of the previous (0.5 is 50% up), n/a when the previous period holds no line, a figure
 // of it is 0 or n/a, or this period's cost is n/a; `costAtLeast`: what could be read of a cost
 // that is n/a (null when it is not); and the side calls' share of the cost (n/a without a cost
-// to share). Every figure n/a, the lists empty, no chart and no sources when the store cannot be
-// opened.
+// to share). `days`: the breakdown by repo of each point of `chart`, in its order, null for Day.
+// Every figure n/a, the lists empty, no chart and no sources when the store cannot be opened.
 export type SpendView = {
   cost: Num;
   tokens: Num;
   calls: Num;
   chart: SpendChart | null;
   parts: SpendChart | null;
+  days: SpendDay[] | null;
   byRepo: SpendRow[];
   byModel: SpendRow[];
   byHarness: SpendRow[];

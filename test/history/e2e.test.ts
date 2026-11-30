@@ -344,3 +344,27 @@ test('the Cache tab end to end', async () => {
   // devbox's opencode rows were read through `sqlite3 -readonly`
   assert.ok(lines.some(([alias, ...rest]) => alias === 'devbox' && /sqlite3'? '?-readonly/.test(rest.at(-1)!)), JSON.stringify(lines));
 });
+
+test("Picked repo's cost per call and context per call", async () => {
+  // `jeffujioka`: 1,000 model calls on 26 November, each of 124,000 prompt tokens read from the
+  // cache, written to it and sent not cached, at 0.15 USD; and a costlier repo, picked first
+  const calls: OmpCall[] = Array.from({ length: 1000 }, (_, i) => ({ at: on('2026-11-26', '10:00') + i * 1000, read: 100_000, write: 20_000, uncached: 4_000, output: 10, cost: 0.15 }));
+  let home = '';
+  let picked = '';
+  const opened = await openLive([], {
+    now: CLOCK,
+    prepare: (made) => {
+      home = made;
+      picked = join(home, 'jeffujioka');
+      ompSession(home, join(home, 'level5'), { title: 'level5', calls: [{ at: on('2026-11-26', '09:00'), output: 100, cost: 500 }] });
+      ompSession(home, picked, { title: 'jeffujioka', calls });
+    },
+  });
+  await caughtUp(home);
+  await opened.openTab('spend', 'week');
+
+  opened.live.press('pin:2026-11-26');
+  opened.live.press(`pick:${encodeURIComponent(picked)}`);
+
+  assert.equal(text(parts(opened.html(), 'data-part', 'picked-line')[0] ?? ''), 'jeffujioka · $150.00 · $0.15 per call · 124k tokens of context per call · by model:');
+});

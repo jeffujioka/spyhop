@@ -7,7 +7,9 @@
 // folded line or row of the attention list (a button by its role, `role="button"`), goes to the
 // controller, which also hears when the page is shown or hidden and when it goes. The pointer
 // over a chart shows its crosshair and box (src/live/charts.ts) at the point nearest it, and a
-// chart, one stop of the Tab key, shows them while it has the focus, moved by the keyboard.
+// chart, one stop of the Tab key, shows them while it has the focus, moved by the keyboard. A
+// click on a range tab's chart, or Enter on it focused, pins a day or month there, through the
+// controller: the crosshair and box stay on it until it is let go.
 import { createLive } from './live/controller.ts';
 import { STYLE } from './live/style.ts';
 
@@ -26,6 +28,26 @@ const crossesOf = (svg: Element) => Array.from(svg.querySelectorAll('[data-cross
 
 // The chart of `element` when it is a chart's plot, the stop of the Tab key; null for anything else.
 const chartOf = (element: EventTarget | null) => (element instanceof HTMLElement && element.matches('.plot') ? element.querySelector<SVGSVGElement>('svg[data-chart]') : null);
+
+// The crosshair of the chart `svg` whose x is nearest the pointer's x `clientX`; null without one.
+function nearestTo(svg: SVGSVGElement, clientX: number) {
+  const { left, width } = svg.getBoundingClientRect();
+  const x = ((clientX - left) / width) * svg.viewBox.baseVal.width;
+  const off = (cross: Element) => Math.abs(Number(cross.getAttribute('data-x')) - x);
+  return crossesOf(svg).reduce<Element | null>((best, cross) => (!best || off(cross) < off(best) ? cross : best), null);
+}
+
+// The key of the day or month of the time `t` on the chart `svg` (`data-key`), which only a range
+// tab's chart has, so only it can be pinned; null for any other.
+const keyOf = (svg: Element, t: number) => svg.querySelector(`[data-key][data-t="${t}"]`)?.getAttribute('data-key') ?? null;
+
+// The crosshair on the point pinned on a chart of the page (`data-pinned`, its key); null when
+// none is.
+function pinned() {
+  const svg = document.querySelector<SVGSVGElement>('svg[data-pinned]');
+  const point = svg?.querySelector(`[data-key="${svg.dataset.pinned}"]`);
+  return point ? { chart: svg!.dataset.chart!, t: Number(point.getAttribute('data-t')) } : null;
+}
 
 // Hides the crosshair and box shown, and puts the crosshair on `next`, on the point of its time
 // or the first after it, showing it unless `hidden`, with its box in the chart's readout; none
@@ -68,7 +90,8 @@ const live = createLive(orca, (html, { sameScreen }) => {
     found?.focus({ preventScroll: true });
   }
   if (focusedChart) document.querySelector(`svg[data-chart="${focusedChart}"]`)?.closest<HTMLElement>('.plot')?.focus({ preventScroll: true });
-  showCrosshair(kept);
+  // a pinned point keeps the crosshair, else it stays where it was
+  showCrosshair(pinned() ?? kept);
   if (scroller) scroller.scrollTop = top;
 });
 
@@ -86,46 +109,56 @@ document.addEventListener('keydown', (event) => {
 });
 // On a focused chart, Left and Right move its crosshair one point from the point it is on (its
 // newest when it has none), Home and End to its first and last point, and the page does not
-// scroll; Escape hides it and its box, still on that point, until the next of those keys.
+// scroll; Escape hides it and its box, still on that point, until the next of those keys. On a
+// range tab's chart, Enter pins the point the crosshair is on, or lets it go when it is pinned;
+// while one is pinned those keys leave the crosshair on it, and Escape lets it go, the crosshair
+// and box staying on it.
 document.addEventListener('keydown', (event) => {
   const svg = chartOf(event.target);
   if (!svg) return;
   const chart = svg.dataset.chart!;
   const on = crosshair?.chart === chart ? crosshair : null;
+  const isPinned = svg.hasAttribute('data-pinned');
   if (event.key === 'Escape') {
-    if (on) showCrosshair({ ...on, hidden: true });
+    if (isPinned) live.press('unpin');
+    else if (on) showCrosshair({ ...on, hidden: true });
+    return;
+  }
+  if (event.key === 'Enter') {
+    const key = on && keyOf(svg, on.t);
+    if (key) live.press(`pin:${key}`);
     return;
   }
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault();
+  if (isPinned) return;
   const times = crossesOf(svg).map((cross) => Number(cross.getAttribute('data-t')));
   const from = on ? times.indexOf(on.t) : times.length - 1;
   const to = event.key === 'Home' ? 0 : event.key === 'End' ? times.length - 1 : Math.min(times.length - 1, Math.max(0, from + (event.key === 'ArrowLeft' ? -1 : 1)));
   showCrosshair({ chart, t: times[to] });
 });
 // A chart that takes the focus shows its crosshair on its newest point, unless the crosshair is
-// on it already, as the pointer or a redraw left it; when the focus leaves the chart, its
-// crosshair goes.
+// on it already, as the pointer, a redraw or a pin left it; when the focus leaves the chart, its
+// crosshair goes, unless a point of it is pinned.
 document.addEventListener('focusin', (event) => {
   const svg = chartOf(event.target);
   if (svg && crosshair?.chart !== svg.dataset.chart) showCrosshair({ chart: svg.dataset.chart!, t: Number(crossesOf(svg).at(-1)!.getAttribute('data-t')) });
 });
 document.addEventListener('focusout', (event) => {
-  if (crosshair?.chart === chartOf(event.target)?.dataset.chart) showCrosshair(null);
+  const svg = chartOf(event.target);
+  if (crosshair?.chart === svg?.dataset.chart && !svg?.hasAttribute('data-pinned')) showCrosshair(null);
 });
 document.addEventListener('visibilitychange', () => live.show(document.visibilityState === 'visible'));
 window.addEventListener('pagehide', () => live.close());
 live.show(document.visibilityState === 'visible');
 
 // The pointer over a chart's plot shows the crosshair of the point whose x is nearest it; leaving
-// the plot hides it. A plot that a redraw took out from under the pointer is not left.
+// the plot hides it. A plot that a redraw took out from under the pointer is not left. While a
+// point of the chart is pinned, the pointer leaves the crosshair on it.
 document.addEventListener('pointermove', (event) => {
   const svg = (event.target as Element | null)?.closest('.plot')?.querySelector<SVGSVGElement>('svg[data-chart]');
-  if (!svg) return;
-  const { left, width } = svg.getBoundingClientRect();
-  const x = ((event.clientX - left) / width) * svg.viewBox.baseVal.width;
-  const off = (cross: Element) => Math.abs(Number(cross.getAttribute('data-x')) - x);
-  const nearest = crossesOf(svg).reduce<Element | null>((best, cross) => (!best || off(cross) < off(best) ? cross : best), null);
+  if (!svg || svg.hasAttribute('data-pinned')) return;
+  const nearest = nearestTo(svg, event.clientX);
   if (!nearest) return;
   const chart = svg.dataset.chart!;
   const t = Number(nearest.getAttribute('data-t'));
@@ -133,5 +166,13 @@ document.addEventListener('pointermove', (event) => {
 });
 document.addEventListener('pointerout', (event) => {
   const plot = (event.target as Element | null)?.closest('.plot');
-  if (plot?.isConnected && !plot.contains(event.relatedTarget as Node | null)) showCrosshair(null);
+  if (plot?.isConnected && !plot.contains(event.relatedTarget as Node | null) && !plot.querySelector('svg[data-pinned]')) showCrosshair(null);
+});
+// A click on a range tab's chart pins the day or month whose x is nearest the pointer, or lets it
+// go when it is the one pinned.
+document.addEventListener('click', (event) => {
+  const svg = (event.target as Element | null)?.closest('.plot')?.querySelector<SVGSVGElement>('svg[data-chart]');
+  const nearest = svg ? nearestTo(svg, event.clientX) : null;
+  const key = nearest && keyOf(svg!, Number(nearest.getAttribute('data-t')));
+  if (key) live.press(`pin:${key}`);
 });

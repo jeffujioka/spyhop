@@ -3,10 +3,12 @@
 // draws, a bar of several calls drawn at its average per call, the values it cannot read left
 // undrawn, its headline, key and notes. Drawn from the real worker's session answer over session
 // files under a temporary home (test/helpers/live.ts), and read through the markup's conventions
-// (test/helpers/markup.ts, test/helpers/session-chart.ts).
+// (test/helpers/markup.ts, test/helpers/session-chart.ts). And the hint of a range tab's chart
+// over time (`daysChart`), which says how to read and pin a day.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sessionChart } from '../../src/live/charts.ts';
+import { formatCost } from '../../src/core/format.js';
+import { daysChart, sessionChart, usdLabel } from '../../src/live/charts.ts';
 import type { SessionView } from '../../src/protocol.ts';
 import { at, ompView, type OmpCall } from '../helpers/live.ts';
 import { attr, figure, parts, text, textOutsideFigures } from '../helpers/markup.ts';
@@ -343,4 +345,16 @@ test('Cold starts of a Claude Code session', async () => {
 
   const [note] = parts(sessionChart(session), 'data-part', 'cold-note');
   assert.equal(text(note), '2 cold starts · 500k written again · n/a');
+});
+
+// A range tab's chart over a Week, which none of its points shown: its readout says how to read a
+// day and how to pin one.
+test("The readout's hint says how to pin a day", () => {
+  const keys = ['23', '24', '25', '26', '27', '28', '29'].map((day) => `2026-11-${day}`);
+  const chart = { series: [{ name: 'api', short: 'api', provider: null }], points: keys.map((key) => ({ key, total: 1, values: [1] })) };
+
+  const html = daysChart('cost', [{ kind: 'stack', name: 'cost', title: 'Cost', chart, format: formatCost, label: usdLabel }]);
+
+  const [readout] = parts(html, 'data-part', 'readout');
+  assert.equal(text(parts(readout, 'data-part', 'readout-hint')[0]), 'Point at the chart, or focus it and use ← and →, to read a day; click it or press Enter to pin it.');
 });

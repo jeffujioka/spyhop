@@ -96,6 +96,8 @@ svg { display: block; }
 .k-uncached { --k: var(--spy-others); }
 .k-output { --k: var(--spy-s2); }
 .k-cost { --k: var(--spy-s5); }
+/* the Spend tab's cost part not split; its other parts are in the colours of the kinds of tokens and of a cold start */
+.k-not-split { --k: var(--spy-s6); }
 [data-layer="own"], .k-own { --k: var(--spy-s1); }
 [data-layer="sub"], .k-sub { --k: var(--spy-s6); }
 [data-bar] rect { fill: var(--k); }
@@ -137,7 +139,8 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
    window in a label of the Context band goes under its tokens. */
 .session-chart .plot, .bands .plot { padding-left: 34px; }
 .session-chart .times, .bands .times { margin-left: 34px; }
-.session-chart .plot > [data-label], .bands .plot > [data-label] { left: 0; width: 32px; text-align: right; }
+/* a scale's value never breaks inside, as the body's overflow-wrap: anywhere would break $0.002 */
+.session-chart .plot > [data-label], .bands .plot > [data-label] { left: 0; width: 32px; text-align: right; overflow-wrap: normal; }
 .session-chart .share { display: block; }
 .session-chart .sep { display: none; }
 .plot > [data-band-name] {
@@ -169,6 +172,26 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
 }
 .readout:has([data-box][data-on]) > [data-part="readout-hint"] { display: none; }
 [data-part="readout-hint"] { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 8px; text-align: center; }
+/* The mark of a pinned point's box, across the box under its groups; the pinned crosshair's line in full. */
+.readout > [data-box] > [data-part="pin-mark"] { grid-column: 1 / -1; }
+svg[data-pinned] [data-cross] line { opacity: 1; }
+/* A pinned point's breakdown, under its box across the readout: the donut by repo beside its
+   legend, whose entries pick a repo, the picked one marked; the picked repo's line; then a small
+   donut per model under its title, in a row that wraps, and the key of their parts. A donut is a
+   ring of arcs, each a circle's stroke in its slice's colour. */
+.readout > [data-part="breakdown"] { grid-area: 2 / 1; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-top: 1px solid var(--orca-border); }
+.donut-row { display: flex; align-items: center; gap: 10px; }
+svg.donut { flex: none; width: 72px; height: 72px; }
+svg.donut circle { fill: none; stroke: var(--k); stroke-width: 6; }
+.legend { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
+.legend .entry { display: flex; align-items: baseline; gap: 4px; padding: 1px 6px; border: 1px solid transparent; font-size: 11px; text-align: left; }
+.legend span.entry { color: var(--orca-muted-foreground); }
+.legend [aria-pressed="true"] { background: var(--orca-accent); color: var(--orca-accent-foreground); border-color: var(--orca-primary); }
+.legend i { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--k); }
+.donuts { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+[data-part="model"] { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: 7em; font-size: 10.5px; text-align: center; }
+[data-part="model"] svg.donut { width: 44px; height: 44px; }
+[data-part="model"] svg.donut circle { stroke-width: 7; }
 .box .head { margin-bottom: 4px; }
 .box .head .muted { font-size: 11px; }
 /* a list of model names, long ones: the name above its figures, each row a name line and a figures line */

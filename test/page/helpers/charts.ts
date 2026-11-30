@@ -1,7 +1,8 @@
 // How the page tests of the charts (test/page/charts.page.ts, test/page/keyboard.page.ts) set
 // them up and read them: the times of one day, the burn rate layers and model calls they draw,
-// the session screen of the card FIX, the pointer resting over a point, and what a chart then
-// shows of its crosshairs, dots and boxes, waited for as the page draws it rather than slept for.
+// the session screen of the card FIX, the pointer resting over a point or clicking it, and what a
+// chart then shows of its crosshairs, dots and boxes, waited for as the page draws it rather than
+// slept for.
 import type { Page } from 'playwright-core';
 import { MINUTE_MS } from '../../../src/core/series.js';
 import type { Point, SessionView } from '../../../src/protocol.ts';
@@ -47,13 +48,25 @@ export async function sessionWith(charts: Partial<SessionView> | (() => Partial<
   return page;
 }
 
-// Rests the pointer over the chart `chart`, halfway down, at the x it draws the point of `t` at.
-export async function hoverTime(page: Page, chart: string, t: number) {
+// Where on the page the chart `chart` draws the point of `t`: halfway down, at the point's x.
+async function placeOf(page: Page, chart: string, t: number) {
   const svg = page.locator(`svg[data-chart="${chart}"]`);
   await svg.scrollIntoViewIfNeeded();
   const x = Number(await svg.locator(`[data-cross][data-t="${t}"]`).getAttribute('data-x'));
   const box = (await svg.boundingBox())!;
-  await page.mouse.move(box.x + (x / 360) * box.width, box.y + box.height / 2);
+  return { x: box.x + (x / 360) * box.width, y: box.y + box.height / 2 };
+}
+
+// Rests the pointer over the chart `chart`, halfway down, at the x it draws the point of `t` at.
+export async function hoverTime(page: Page, chart: string, t: number) {
+  const { x, y } = await placeOf(page, chart, t);
+  await page.mouse.move(x, y);
+}
+
+// Clicks the chart `chart`, halfway down, at the x it draws the point of `t` at.
+export async function clickTime(page: Page, chart: string, t: number) {
+  const { x, y } = await placeOf(page, chart, t);
+  await page.mouse.click(x, y);
 }
 
 // What a chart shows of its crosshair and box: the time and x of each visible crosshair, the
