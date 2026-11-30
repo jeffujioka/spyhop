@@ -312,10 +312,14 @@ Then:
   first picked until another is (`others` cannot be); the picked repo's line reads `<repo> ·
   <cost> · <cost per call> per call · <tokens> tokens of context per call · by model:`, the
   context being the prompt tokens read from the cache, written to it and sent not cached, then
-  a donut per model of it, its four costliest and `others`, each titled by its id without the
-  provider, followed by its cost and its share of the repo's cost (`n/a` with no share when
-  either is n/a), and split by cost part, with a key of the parts. A pinned day with no cost reads
-  `Nothing on this day`. Day has no chart. An empty range draws the tiles and says `Nothing in
+  a table of its models, its four costliest and `others`: a row each, titled by its id without
+  the provider (the full name in the row's `title`), with its cost and, under it, its share of
+  the repo's cost (`n/a` with no share when either is n/a, or the repo's is 0), then a column
+  per cost part that is at least 1% of the repo's cost. A cell is the model's amount of that
+  part to the cent, `-` for none, with under it a thin bar of its share of the model's cost in
+  the part's colour; a model whose cost is `n/a` has `-` and no bar. A note under the table
+  says the parts are an estimate and names the parts under 1% left out, with their amounts.
+  A pinned day with no cost reads `Nothing on this day`. Day has no chart. An empty range draws the tiles and says `Nothing in
   this range yet`.
 - **By repo, By model, By harness**: the range's cost by each as ranked bars, costliest first,
   the six costliest named and the rest summed as `others`, each with its share of the list. A

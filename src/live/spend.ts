@@ -11,8 +11,8 @@
 
 import { formatCompact, formatCost, formatCount, formatPercent, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
-import type { CostlySession, Num, Range, RangeAnswer, RepoChart, SpendChart, SpendDay, SpendRow, SpendView } from '../protocol.ts';
-import { daysChart, donut, repoDonut, usdLabel } from './charts.ts';
+import type { CostlySession, Num, Range, RangeAnswer, RepoChart, SpendChart, SpendDay, SpendRepo, SpendRow, SpendView } from '../protocol.ts';
+import { daysChart, repoDonut, usdLabel } from './charts.ts';
 import { type BarRow, barList, deltaChip, emptyState, esc, kindOf, NAMED_ROWS, num, pressable, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
 
 // What the previous period is called in the title of a change's chip.
@@ -116,12 +116,45 @@ function tiles(range: Range, spend: SpendView) {
   );
 }
 
+// The table of the models `models` of a repo costing `cost`: a row each, titled by its short id
+// (its full name on the row), with its cost and its share of the repo's cost (n/a with no share
+// when either is n/a, or the repo's is 0), then a column per cost part of `parts`' series that
+// the models' amounts of it total at least 1% of the repo's cost (of the models' that can be read
+// when the repo's is n/a). A cell is the model's amount of the part to the cent, `-` for none,
+// and under it a thin bar, the amount's share of the model's cost, in the part's colour; a model
+// whose cost is n/a has `-` and no bar. Under it, a note that the parts are an estimate and the
+// parts left out, with their totals.
+function modelTable(models: SpendRepo['models'], cost: Num, parts: SpendChart['series']) {
+  const figure = (value: string, more = '') => `<span class="num${more}">${esc(value)}</span>`;
+  const totals = parts.map((_, k) => models.reduce((sum, { parts: costs }) => sum + costs[k], 0));
+  const whole = cost === NA ? models.reduce((sum, { cost: own }) => sum + (own === NA ? 0 : own), 0) : cost;
+  const shown = parts.flatMap((_, k) => (totals[k] > 0 && totals[k] >= whole / 100 ? [k] : []));
+  const left = parts.flatMap(({ short }, k) => (!shown.includes(k) && totals[k] >= 0.005 ? [`${short} ${formatCost(totals[k])}`] : []));
+  const head = shown.map((k) => `<th data-part="column" data-name="${esc(parts[k].name)}"><i class="${PART_KINDS[parts[k].name]}"></i>${esc(parts[k].short)}</th>`);
+  const rows = models.map(({ name, short, cost: own, parts: costs }) => {
+    const share = own === NA || cost === NA || cost === 0 ? NA : own / cost;
+    const amount = figure(formatCost(own), ' strong') + (share === NA ? '' : figure(formatPercent(share), ' muted'));
+    const cells = shown.map((k) => {
+      const kind = PART_KINDS[parts[k].name];
+      if (own === NA) return `<td data-part="cell" data-name="${esc(parts[k].name)}">${figure('-')}</td>`;
+      const there = costs[k] >= 0.005;
+      const width = there && own > 0 ? +Math.min(100, (costs[k] / own) * 100).toFixed(1) : 0;
+      return `<td data-part="cell" data-name="${esc(parts[k].name)}">${figure(there ? formatCost(costs[k]) : '-')}<span class="meter"><i class="${kind}" style="width:${width}%"></i></span></td>`;
+    });
+    return `<tr data-part="model" title="${esc(name)}"><th data-part="model-title" class="muted" scope="row">${esc(short)}</th><td data-part="model-cost">${amount}</td>${cells.join('')}</tr>`;
+  });
+  const note = `By cost part (estimate).${left.length === 0 ? '' : ` Under 1% of the repo's cost, left out: ${left.join(', ')}.`}`;
+  return (
+    `<div data-part="model-scroll"><table data-part="model-table"><thead><tr><th></th><th>cost</th>${head.join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` +
+    `<p data-part="parts-note" class="muted">${esc(note)}</p>`
+  );
+}
+
 // The breakdown of the pinned day or month `day` (a `unit`) of a chart whose repo series are
 // `series` and whose cost parts are `parts`' series: its donut by repo (repoDonut), `picked` the
 // repo picked; then the picked repo's line, its cost, cost per call and context tokens per call,
-// and a donut per model of it by cost part, each under the model's title and its cost and share
-// of the repo's cost, with the key of the parts those donuts have. `Nothing on this day` (or
-// month) when no repo cost anything.
+// and the table of its models by cost part (modelTable). `Nothing on this day` (or month) when no
+// repo cost anything.
 function breakdown({ repos }: SpendDay, unit: string, series: RepoChart['series'], parts: SpendChart['series'], picked: string | null) {
   if (repos.length === 0) return `<p data-part="nothing" class="muted">Nothing on this ${unit}</p>`;
   const ring = repoDonut(
@@ -136,15 +169,7 @@ function breakdown({ repos }: SpendDay, unit: string, series: RepoChart['series'
   const line =
     `<div data-part="picked-line" title="${esc(repo.name)}">${esc(repo.short)} · ${figure(formatCost(repo.cost))} · ${figure(formatCost(repo.perCall))} per call · ` +
     `${figure(orNa(repo.contextPerCall, formatCompact))} tokens of context per call · by model:</div>`;
-  const models = repo.models.map(({ name, short, cost, parts: costs }) => {
-    const slices = parts.map(({ name: part }, k) => ({ name: part, value: costs[k], kind: PART_KINDS[part] }));
-    const share = cost === NA || repo.cost === NA || repo.cost === 0 ? NA : cost / repo.cost;
-    const amount = share === NA ? figure(formatCost(cost)) : `${figure(formatCost(cost))} · ${figure(formatPercent(share))}`;
-    return `<div data-part="model" title="${esc(name)}"><div data-part="model-title" class="muted">${esc(short)}</div><div data-part="model-cost">${amount}</div>${donut('model', `${short} by cost part`, slices)}</div>`;
-  });
-  const used = parts.filter((_, k) => repo.models.some(({ parts: costs }) => costs[k] > 0));
-  const key = `<div class="row key muted"><span>By cost part (estimate):</span>${used.map(({ name, short }) => `<span><i class="${PART_KINDS[name]}"></i>${esc(short)}</span>`).join('')}</div>`;
-  return `${ring.html}${line}<div class="donuts">${models.join('')}</div>${key}`;
+  return `${ring.html}${line}${modelTable(repo.models, repo.cost, parts)}`;
 }
 
 // The Spend tab of `answer`, with the day or month `pinned` pinned on its chart when given, and

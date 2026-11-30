@@ -182,10 +182,9 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
 .readout > [data-box] > [data-part="pin-mark"] { grid-column: 1 / -1; }
 svg[data-pinned] [data-cross] line { opacity: 1; }
 /* A pinned point's breakdown, under its box across the readout: the donut by repo beside its
-   legend, whose entries pick a repo, the picked one marked; the picked repo's line; then a small
-   donut per model under its title, in a row that wraps, and the key of their parts. A donut is a
-   ring of arcs, each a circle's stroke in its slice's colour. */
-.readout > [data-part="breakdown"] { grid-area: 2 / 1; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-top: 1px solid var(--orca-border); }
+   legend, whose entries pick a repo, the picked one marked; the picked repo's line; then the table of
+   its models. A donut is a ring of arcs, each a circle's stroke in its slice's colour. */
+.readout > [data-part="breakdown"] { grid-area: 2 / 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-top: 1px solid var(--orca-border); }
 .donut-row { display: flex; align-items: center; gap: 10px; }
 svg.donut { flex: none; width: 72px; height: 72px; }
 svg.donut circle { fill: none; stroke: var(--k); stroke-width: 6; }
@@ -194,12 +193,22 @@ svg.donut circle { fill: none; stroke: var(--k); stroke-width: 6; }
 .legend span.entry { color: var(--orca-muted-foreground); }
 .legend [aria-pressed="true"] { background: var(--orca-accent); color: var(--orca-accent-foreground); border-color: var(--orca-primary); }
 .legend i { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--k); }
-.donuts { display: flex; flex-wrap: wrap; gap: 8px 12px; }
-[data-part="model"] { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: 7em; font-size: 10.5px; text-align: center; }
-[data-part="model"] svg.donut { width: 44px; height: 44px; }
-[data-part="model-title"] { flex: 1; }
-[data-part="model-cost"] { overflow-wrap: normal; }
-[data-part="model"] svg.donut circle { stroke-width: 7; }
+/* The table of the picked repo's models: a row each, its title (wrapping), its cost over its
+   share, and a column per cost part, each cell an amount over a thin bar in the part's colour.
+   Figures break nowhere and a title breaks only between its words, so the table is as wide as
+   they need; where the panel is narrower it scrolls sideways, its rows kept whole. */
+[data-part="model-scroll"] { overflow-x: auto; }
+[data-part="model-table"] { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+[data-part="model-table"] th { padding: 2px 4px; font-weight: 500; text-align: right; color: var(--orca-muted-foreground); }
+[data-part="model-table"] th[scope="row"] { text-align: left; overflow-wrap: break-word; }
+[data-part="model-table"] thead th i { display: inline-block; width: 8px; height: 8px; margin-right: 3px; border-radius: 2px; background: var(--k); }
+[data-part="model-table"] tbody tr { border-top: 1px solid var(--orca-border); }
+[data-part="model-table"] td { padding: 4px; text-align: right; vertical-align: top; }
+[data-part="model-table"] td .num { display: block; overflow-wrap: normal; }
+[data-part="model-table"] td .strong { font-weight: 650; }
+[data-part="model-table"] td .meter { height: 3px; margin-top: 2px; }
+[data-part="model-table"] td .meter > i { background: var(--k); }
+[data-part="parts-note"] { margin: 2px 0 0; font-size: 10.5px; }
 /* Cache's and Health's picked repo: a column per miss cause or failure type, its count over a
    track it fills from the bottom as its count is of the most, in the repo's colour, and the
    cause's or type's name under it. */

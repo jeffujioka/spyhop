@@ -307,8 +307,8 @@ const breakdownOf = (html: string) => parts(html, 'data-part', 'breakdown')[0];
 // The entries of the legend of the pinned day's donut by repo in `html`, each its markup.
 const legendOf = (html: string) => parts(parts(breakdownOf(html), 'data-part', 'legend')[0] ?? '', 'data-name');
 
-// The slices of the donut `chart` (`repo`, `model`) in `html`: each its name and the class of its colour.
-const slicesOf = (html: string, chart = 'repo') => parts(parts(html, 'data-chart', `donut-${chart}`)[0] ?? '', 'data-slice').map((slice) => [attr(slice, 'data-slice'), attr(slice, 'class')]);
+// The slices of the donut by repo in `html`: each its name and the class of its colour.
+const slicesOf = (html: string) => parts(parts(html, 'data-chart', 'donut-repo')[0] ?? '', 'data-slice').map((slice) => [attr(slice, 'data-slice'), attr(slice, 'class')]);
 
 // The line of the picked repo of the pinned day of `html`, as text.
 const pickedLineOf = (html: string) => text(parts(breakdownOf(html), 'data-part', 'picked-line')[0] ?? '');
@@ -336,11 +336,33 @@ test("Pinned day's donut by repo, the first picked", async () => {
   assert.match(pickedLineOf(html), /^pub\/level5 · \$1000\.00 · /);
 });
 
-test('A donut per model of the picked repo by cost part', async () => {
-  const price = { input: 500, cachedInput: 50, cacheWrite: 625, output: 2500, tiers: [] };
-  withCopilotPrices(Object.fromEntries(['claude-opus-5.5', 'claude-sonnet-5.5', 'kimi-k3', 'claude-haiku-5.5', 'claude-haiku-4.5'].map((model) => [model, price])));
+// The table of the models of the picked repo of the pinned day of `html`: its column headers, and
+// its rows, each the title, the cost cell's text, and per column the cell's text and the width, in
+// percent, of its thin bar (undefined when the cell has none).
+function modelTableOf(html: string) {
+  const table = parts(breakdownOf(html), 'data-part', 'model-table')[0];
+  const columns = parts(table, 'data-part', 'column');
+  const rows = parts(table, 'data-part', 'model').map((row) => ({
+    name: attr(row, 'title'),
+    title: text(parts(row, 'data-part', 'model-title')[0]),
+    cost: text(parts(row, 'data-part', 'model-cost')[0]),
+    cells: parts(row, 'data-part', 'cell').map((cell) => {
+      const fill = parts(cell, 'style')[0];
+      const width = fill === undefined ? undefined : Number(/width:([\d.]+)%/.exec(attr(fill, 'style') ?? '')?.[1]);
+      return { part: attr(cell, 'data-name'), text: text(cell), width };
+    }),
+  }));
+  return { table, columns, rows };
+}
+
+const COPILOT_PRICE = { input: 500, cachedInput: 50, cacheWrite: 625, output: 2500, tiers: [] };
+
+// The Spend tab of a Week whose 26 November is pinned, `jeffujioka` picked, with the calls of the
+// spec's fixture: at COPILOT_PRICE, 10,000,000 tokens read from the cache cost $5.00 and
+// 1,000,000 output $25.00; `extra` are more calls.
+async function modelsFixture(extra: OmpCall[] = []) {
+  withCopilotPrices(Object.fromEntries(['claude-opus-5.5', 'claude-sonnet-5.5', 'kimi-k3', 'claude-haiku-5.5', 'claude-haiku-4.5'].map((model) => [model, COPILOT_PRICE])));
   const at = Date.parse('2026-11-26T12:00:00.000Z');
-  // at those prices, 10,000,000 tokens read from the cache cost $5.00 and 1,000,000 output $25.00
   const copilot = (model: string, read: number, output: number, i: number): OmpCall => ({ at: at + i, provider: 'github-copilot', model, read, output, cost: 0 });
   const calls = [
     copilot('claude-opus-5.5', 10_000_000, 3_000_000, 0), // $80.00
@@ -349,20 +371,48 @@ test('A donut per model of the picked repo by cost part', async () => {
     copilot('kimi-k3', 10_000_000, 200_000, 3), // $10.00
     copilot('claude-haiku-5.5', 2_000_000, 200_000, 4), // $6.00
     copilot('claude-haiku-4.5', 2_000_000, 120_000, 5), // $4.00
+    ...extra,
   ];
   const { answer } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: (home) => ompSession(home, join(home, 'jeffujioka'), { title: 'jeffujioka', calls }) });
+  return spendTab(answer, '2026-11-26');
+}
 
-  const html = spendTab(answer, '2026-11-26');
+test('A table of the models of the picked repo by cost part', async () => {
+  const html = await modelsFixture();
 
   assert.match(pickedLineOf(html), /^jeffujioka · \$150\.00 · /);
-  const models = parts(breakdownOf(html), 'data-part', 'model');
-  assert.deepEqual(models.map((model) => text(parts(model, 'data-part', 'model-title')[0])), ['claude-opus-5.5', 'claude-sonnet-5.5', 'claude-opus-5-5', 'kimi-k3', 'others']);
-  // each split by cost part, in the parts' colours; the model the table does not price is not split
-  assert.deepEqual(slicesOf(models[0], 'model'), [['cacheReads', 'k-read'], ['output', 'k-output']]);
-  assert.deepEqual(slicesOf(models[2], 'model'), [['notSplit', 'k-not-split']]);
-  // each title is followed by the model's cost and its share of the repo's cost
-  assert.deepEqual(models.map((model) => text(parts(model, 'data-part', 'model-cost')[0])), ['$80.00 · 53%', '$30.00 · 20%', '$20.00 · 13%', '$10.00 · 7%', '$10.00 · 7%']);
-  assert.deepEqual(text(parts(breakdownOf(html), 'class', 'row key muted')[0]), 'By cost part (estimate): cache reads output not split');
+  const { table, columns, rows } = modelTableOf(html);
+  assert.equal(parts(breakdownOf(html), 'class', 'donuts').length + parts(breakdownOf(html), 'data-chart', 'donut-model').length, 0);
+  // a row per model, titled by its short id with its full name on the row, its cost and its share of the repo's cost
+  assert.deepEqual(rows.map(({ title }) => title), ['claude-opus-5.5', 'claude-sonnet-5.5', 'claude-opus-5-5', 'kimi-k3', 'others']);
+  assert.equal(rows[0].name, 'github-copilot/claude-opus-5.5');
+  assert.deepEqual(rows.map(({ cost }) => cost), ['$80.00 53%', '$30.00 20%', '$20.00 13%', '$10.00 7%', '$10.00 7%']);
+  // a column per cost part of at least 1% of the repo's cost, in the parts' order, under its colour mark
+  assert.deepEqual(columns.map(text), ['cache reads', 'output', 'not split']);
+  assert.deepEqual(columns.map((column) => attr(parts(column, 'class')[0], 'class')), ['k-read', 'k-output', 'k-not-split']);
+  // each cell the model's amount of the part, `-` for none
+  assert.deepEqual(rows.map(({ cells }) => cells.map(({ text }) => text)), [
+    ['$5.00', '$75.00', '-'],
+    ['$5.00', '$25.00', '-'],
+    ['-', '-', '$20.00'],
+    ['$5.00', '$5.00', '-'],
+    ['$2.00', '$8.00', '-'],
+  ]);
+  // under each, a thin bar of its share of the model's cost, in the part's colour
+  assert.deepEqual(rows[0].cells.map(({ width }) => width), [6.3, 93.8, 0]);
+  assert.deepEqual(rows[2].cells.map(({ width }) => width), [0, 0, 100]);
+  assert.deepEqual(parts(parts(table, 'data-part', 'model')[0], 'data-part', 'cell').map((cell) => attr(parts(cell, 'style')[0] ?? '', 'class')), ['k-read', 'k-output', 'k-not-split']);
+  // the parts are an estimate, and none is left out
+  assert.equal(text(parts(breakdownOf(html), 'data-part', 'parts-note')[0]), 'By cost part (estimate).');
+});
+
+test('A part under 1% of the repo cost is left out of the table and named in its note', async () => {
+  // 20,000 tokens sent uncached at $5.00 per million: $0.10 of the repo's $150.10
+  const html = await modelsFixture([{ at: Date.parse('2026-11-26T12:00:00.000Z') + 6, provider: 'github-copilot', model: 'kimi-k3', uncached: 20_000, cost: 0 }]);
+
+  const { columns } = modelTableOf(html);
+  assert.deepEqual(columns.map(text), ['cache reads', 'output', 'not split']);
+  assert.equal(text(parts(breakdownOf(html), 'data-part', 'parts-note')[0]), "By cost part (estimate). Under 1% of the repo's cost, left out: input not cached $0.10.");
 });
 
 test("A repo outside the range's five is grey on the donut", async () => {
@@ -396,7 +446,7 @@ test('A pinned repo whose cost is n/a', async () => {
   assert.match(pickedLineOf(html), /^jeffujioka · n\/a · n\/a per call · /);
 });
 
-test('A model whose cost is n/a reads n/a under its donut', async () => {
+test('A model whose cost is n/a reads n/a in its row', async () => {
   const at = Date.parse('2026-11-26T12:00:00.000Z');
   // a model that logged its cost, and one whose call logged none
   const calls: OmpCall[] = [
@@ -407,9 +457,13 @@ test('A model whose cost is n/a reads n/a under its donut', async () => {
 
   const html = spendTab(answer, '2026-11-26');
 
-  const models = parts(breakdownOf(html), 'data-part', 'model');
-  assert.deepEqual(models.map((model) => text(parts(model, 'data-part', 'model-title')[0])), ['claude-opus-5-5', 'claude-sonnet-5-5']);
-  assert.deepEqual(models.map((model) => text(parts(model, 'data-part', 'model-cost')[0])), ['$20.00', 'n/a']);
+  const { rows } = modelTableOf(html);
+  assert.deepEqual(rows.map(({ title }) => title), ['claude-opus-5-5', 'claude-sonnet-5-5']);
+  // the second has no share, its part cells read `-` and have no bar
+  assert.deepEqual(rows.map(({ cost }) => cost), ['$20.00', 'n/a']);
+  assert.deepEqual(rows[1].cells.map(({ text }) => text), ['-']);
+  assert.deepEqual(rows[1].cells.map(({ width }) => width), [undefined]);
+  assert.deepEqual(rows[0].cells.map(({ width }) => width), [100]);
 });
 
 test('A pinned day with no cost draws no donut', async () => {
