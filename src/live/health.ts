@@ -2,7 +2,9 @@
 // hosts it could not read, as the other range tabs say them; tiles for the range's failed model
 // calls (with their share of the model calls and their change against the previous period), the
 // retries that recovered, the calls cut at the maximum length with their cost, and the thinking
-// tokens; for Week, Month and Year the failed calls over time, stacked by type; the failed calls
+// tokens; for Week, Month and Year the failed calls over time, stacked by repo, their share of the
+// calls and the typical and slow reply time of each day or month, whose pinned day or month gives
+// its failed calls by repo under the readout; the failed calls
 // by type, Orca host and provider as ranked bars; each model's typical and slow reply time as a
 // range on one log-scaled time axis; the calls cut at the maximum length and the thinking tokens
 // by model as ranked bars; each under its title and the line of what it means, with a left-out
@@ -11,15 +13,15 @@
 
 import { formatCompact, formatCost, formatCount, formatSeconds, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
-import type { HealthView, Num, Range, RangeAnswer } from '../protocol.ts';
-import { daysChart } from './charts.ts';
+import type { HealthDay, HealthView, Num, Range, RangeAnswer, RepoChart } from '../protocol.ts';
+import { daysChart, placeKind, repoColumns } from './charts.ts';
 import { type BarRow, barList, chip, deltaChip, emptyState, esc, kindOf, NAMED_ROWS, num, readNotes, tile, titled } from './html.ts';
 
 // What the previous period is called in the title of a change's chip.
 const BEFORE: Record<Range, string> = { day: 'yesterday', week: 'the 7 days before', month: 'the 30 days before', year: 'the 12 months before' };
 
-// The types of failure in the order that gives each its colour, as the view names them: the same
-// colour in the chart over time and in the list by type.
+// The types of failure in the order that gives each its colour, as the view names them: the
+// colour of each in the list by type.
 const TYPES = ['network', 'auth', 'not found', 'rate limit', 'server', 'other'];
 const typeKind = (name: string) => kindOf(Math.max(0, TYPES.indexOf(name)));
 
@@ -78,7 +80,7 @@ function tickText(ms: number) {
 // at its typical time and a bar from it to its slow one on the shared axis, and the two times.
 function replyRow({ model, short, provider, typical, slow, from, to }: HealthView['replies'][number], ticks: { at: number }[]) {
   const grid = ticks.map(({ at }) => `<i class="rtick" style="left:${+(at * 100).toFixed(2)}%"></i>`).join('');
-  const bar = `<i class="rbar" style="left:${+(from * 100).toFixed(2)}%;width:${+(Math.max(0, to - from) * 100).toFixed(2)}%"></i><i class="rdot" style="left:${+(from * 100).toFixed(2)}%"></i>`;
+  const bar = `<i class="rbar k-slow" style="left:${+(from * 100).toFixed(2)}%;width:${+(Math.max(0, to - from) * 100).toFixed(2)}%"></i><i class="rdot k-typical" style="left:${+(from * 100).toFixed(2)}%"></i>`;
   const times = `${formatSeconds(typical)} · ${formatSeconds(slow)}`;
   return (
     `<div data-name="${esc(model)}" class="item range">` +
@@ -94,7 +96,7 @@ function replyRow({ model, short, provider, typical, slow, from, to }: HealthVie
 function replyRanges({ replies, axis }: HealthView) {
   if (replies.length === 0 || !axis) return '';
   const rows = replies.map((reply) => replyRow(reply, axis.ticks));
-  const legend = `<div class="row key muted"><span><i class="rdot"></i>typical</span><span><i class="rbar"></i>slow</span></div>`;
+  const legend = `<div class="row key muted"><span><i class="rdot k-typical"></i>typical</span><span><i class="rbar k-slow"></i>slow</span></div>`;
   const marks = `<div class="rline"><div class="raxis muted" aria-hidden="true">${axis.ticks.map(({ ms, at }) => `<span class="num" style="left:${+(at * 100).toFixed(2)}%">${tickText(ms)}</span>`).join('')}</div><span class="figs"></span></div>`;
   const rest = rows.slice(NAMED_REPLIES);
   const more = rest.length === 0 ? '' : `<details class="more-rows"><summary>show all ${replies.length}</summary>${rest.join('')}</details>`;
@@ -124,23 +126,78 @@ function tiles(range: Range, health: HealthView) {
   );
 }
 
-// The Health tab of `answer`; '' when it holds no Health tab.
-export function healthTab({ range, health, notRead, progress }: RangeAnswer): string {
+// The breakdown of the pinned day or month `day` (a `unit`) of a chart whose repo series are
+// `series` (repoColumns): its donut of failed calls by repo, `picked` the repo picked; then the
+// picked repo's line, with its failure rate, over a column per failure type it had. `No failed
+// model calls on this day` (or month) when no repo had one.
+function breakdown({ repos }: HealthDay, unit: string, series: RepoChart['series'], picked: string | null) {
+  return repoColumns(
+    repos,
+    {
+      label: `Failed calls of the ${unit} by repo`,
+      nothing: `No failed model calls on this ${unit}`,
+      part: 'type',
+      figure: 'failed',
+      value: ({ failed }) => failed,
+      line: ({ short, rate }) => `Failed calls of ${esc(short)} by type · its failure rate <span class="num">${rate === NA ? NA : rateText(rate)}</span>`,
+      columns: ({ types }) => types.map(({ type, failed }) => ({ name: type, count: failed })),
+    },
+    series,
+    picked,
+  );
+}
+
+// The failed calls, their share of the model calls and the reply time over time as one chart of
+// up to three bands on one axis of days or months: the failed calls stacked by repo, each repo in
+// the colour of its place on the Spend tab's chart, and their share of the calls when the range
+// has a failed call, and the typical and slow reply time, on a scale of times, when it has a
+// reply time, with the day or month `pinned` pinned and its breakdown (`breakdown`) under the
+// readout, `picked` the repo picked in it; '' when it has neither.
+function overTime(range: Range, health: HealthView, pinned: string | null, picked: string | null) {
+  const { failed, chart, rates, days, replyTimes } = health;
+  const failures =
+    chart && failed !== NA && failed > 0
+      ? [
+          { kind: 'stack' as const, name: 'failed', title: 'Failed calls', chart, format: formatCount, label: (v: number) => (Number.isInteger(v) ? formatCount(v) : ''), colours: chart.series.map(({ place }) => placeKind(place)) },
+          ...(rates?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'rate', title: 'Share of calls', points: rates }] : []),
+        ]
+      : [];
+  const reply = replyTimes?.some(({ typical }) => typical !== NA)
+    ? [
+        {
+          kind: 'lines' as const,
+          name: 'reply',
+          title: 'Reply time',
+          lines: [
+            { name: 'typical', kind: 'k-typical', points: replyTimes.map(({ key, typical }) => ({ key, v: typical })) },
+            { name: 'slow', kind: 'k-slow', points: replyTimes.map(({ key, slow }) => ({ key, v: slow })) },
+          ],
+          format: formatSeconds,
+          label: tickText,
+        },
+      ]
+    : [];
+  const bands = [...failures, ...reply];
+  const unit = range === 'year' ? 'month' : 'day';
+  const day = pinned === null ? undefined : days?.find(({ key }) => key === pinned);
+  return bands.length === 0
+    ? ''
+    : titled(
+        'Failures over time',
+        `Failed model calls each ${unit}, by repo, and their share of the model calls; and the typical (the median) and the slow (the 95th percentile) reply time of the calls that ended without failure`,
+        daysChart('failed', bands, pinned, day && chart ? breakdown(day, unit, chart.series, picked) : ''),
+      );
+}
+
+// The Health tab of `answer`, with the day or month `pinned` pinned on its chart when given, and
+// its breakdown with the repo `picked` picked (the first when none is, or it is not on the
+// donut); '' when it holds no Health tab.
+export function healthTab({ range, health, notRead, progress }: RangeAnswer, pinned: string | null = null, picked: string | null = null): string {
   if (!health) return '';
-  const { failed, chart, rates, byType, byHost, byProvider, cut, thinking } = health;
+  const { failed, byType, byHost, byProvider, cut, thinking } = health;
   const head = readNotes({ notRead, progress }) + tiles(range, health) + leftOut('retries', health.retriesLeftOut, 'no retries');
   const calm = failed === 0 ? emptyState('No failed model calls in this range') : '';
-  const over =
-    chart && failed !== NA && failed > 0
-      ? titled(
-          'Failures over time',
-          range === 'year' ? 'Failed model calls each month, by type, and their share of the model calls' : 'Failed model calls each day, by type, and their share of the model calls',
-          daysChart('failed', [
-            { kind: 'stack', name: 'failed', title: 'Failed calls', chart, format: formatCount, label: (v) => (Number.isInteger(v) ? formatCount(v) : ''), colours: chart.series.map(({ name }) => typeKind(name)) },
-            ...(rates?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'rate', title: 'Share of calls', points: rates }] : []),
-          ]),
-        )
-      : '';
+  const over = overTime(range, health, pinned, picked);
   const neutral = () => 'k-others';
   const lists =
     failures('failed-type', 'Failed by type', 'Failed model calls by what went wrong: the network, the login, a missing model, a rate limit, the server, or something else', byType, typeKind, false) +

@@ -2,20 +2,35 @@
 // harness never read through, and the Orca hosts the last catch-up could not read, when there are
 // any; then tiles: the range's cost, with its change against the previous period and, when part
 // of it is from GitHub prices, where it comes from, its tokens, model calls and side calls' cost;
-// for Week, Month and Year its cost over time, stacked by model; its cost by repo, model and
-// harness as ranked bars, each under its title and the line of what it means; then its costliest
-// sessions, each a card that opens its session's screen. An empty range draws the tiles and says
-// so.
+// for Week, Month and Year its cost over time in two bands, by repo and by cost part (an
+// estimate), whose pinned day or month gives its breakdown by repo under the readout; its cost by
+// repo, model and harness as ranked bars, each under its title and the line of what it means; then
+// its costliest sessions, each a card that opens its session's screen. An empty range draws the
+// tiles and says so.
 // Pure: an answer in, a markup string out.
 
 import { formatCompact, formatCost, formatCount, formatPercent, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
-import type { CostlySession, Num, Range, RangeAnswer, SpendRow, SpendView } from '../protocol.ts';
-import { daysChart, usdLabel } from './charts.ts';
+import type { CostlySession, Num, Range, RangeAnswer, RepoChart, SpendChart, SpendDay, SpendRepo, SpendRow, SpendView } from '../protocol.ts';
+import { daysChart, repoDonut, usdLabel } from './charts.ts';
 import { type BarRow, barList, deltaChip, emptyState, esc, kindOf, NAMED_ROWS, num, pressable, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
 
 // What the previous period is called in the title of a change's chip.
 const BEFORE: Record<Range, string> = { day: 'yesterday', week: 'the 7 days before', month: 'the 30 days before', year: 'the 12 months before' };
+
+// The colour of each cost part, by its series' name: cold-start rewrites in the colour of a cold
+// start, the tokens' parts in those the session chart gives the kinds of tokens.
+const PART_KINDS: Record<string, string> = { coldRewrites: 'k-cold', cacheWrites: 'k-write', cacheReads: 'k-read', uncached: 'k-uncached', output: 'k-output', notSplit: 'k-not-split' };
+
+// The cost parts that are a series only where they are not 0.
+const WHEN_THERE = ['uncached', 'notSplit'];
+
+// The cost by cost part `parts` as its band stacks it: input not cached and `not split` left out
+// when they are 0 at every point.
+function partsShown({ series, points }: SpendChart): SpendChart {
+  const kept = series.flatMap(({ name }, k) => (!WHEN_THERE.includes(name) || points.some(({ values }) => values[k] !== 0) ? [k] : []));
+  return { series: kept.map((k) => series[k]), points: points.map((point) => ({ ...point, values: kept.map((k) => point.values[k]) })) };
+}
 
 // Where the cost comes from, as a bar of its parts, only when part of it is from GitHub prices:
 // that part, then the rest as the harnesses logged it.
@@ -101,15 +116,84 @@ function tiles(range: Range, spend: SpendView) {
   );
 }
 
-// The Spend tab of `answer`; '' when it holds no Spend tab.
-export function spendTab({ range, spend, notRead, progress }: RangeAnswer): string {
+// The table of the models `models` of a repo costing `cost`: a row each, titled by its short id
+// (its full name on the row), with its cost and its share of the repo's cost (n/a with no share
+// when either is n/a, or the repo's is 0), then a column per cost part of `parts`' series that
+// the models' amounts of it total at least 1% of the repo's cost (of the models' that can be read
+// when the repo's is n/a). A cell is the model's amount of the part to the cent, `-` for none,
+// and under it a thin bar, the amount's share of the model's cost, in the part's colour; a model
+// whose cost is n/a has `-` and no bar. Under it, a note that the parts are an estimate and the
+// parts left out, with their totals.
+function modelTable(models: SpendRepo['models'], cost: Num, parts: SpendChart['series']) {
+  const figure = (value: string, more = '') => `<span class="num${more}">${esc(value)}</span>`;
+  const totals = parts.map((_, k) => models.reduce((sum, { parts: costs }) => sum + costs[k], 0));
+  const whole = cost === NA ? models.reduce((sum, { cost: own }) => sum + (own === NA ? 0 : own), 0) : cost;
+  const shown = parts.flatMap((_, k) => (totals[k] > 0 && totals[k] >= whole / 100 ? [k] : []));
+  const left = parts.flatMap(({ short }, k) => (!shown.includes(k) && totals[k] >= 0.005 ? [`${short} ${formatCost(totals[k])}`] : []));
+  const head = shown.map((k) => `<th data-part="column" data-name="${esc(parts[k].name)}"><i class="${PART_KINDS[parts[k].name]}"></i>${esc(parts[k].short)}</th>`);
+  const rows = models.map(({ name, short, cost: own, parts: costs }) => {
+    const share = own === NA || cost === NA || cost === 0 ? NA : own / cost;
+    const amount = figure(formatCost(own), ' strong') + (share === NA ? '' : figure(formatPercent(share), ' muted'));
+    const cells = shown.map((k) => {
+      const kind = PART_KINDS[parts[k].name];
+      if (own === NA) return `<td data-part="cell" data-name="${esc(parts[k].name)}">${figure('-')}</td>`;
+      const there = costs[k] >= 0.005;
+      const width = there && own > 0 ? +Math.min(100, (costs[k] / own) * 100).toFixed(1) : 0;
+      return `<td data-part="cell" data-name="${esc(parts[k].name)}">${figure(there ? formatCost(costs[k]) : '-')}<span class="meter"><i class="${kind}" style="width:${width}%"></i></span></td>`;
+    });
+    return `<tr data-part="model" title="${esc(name)}"><th data-part="model-title" class="muted" scope="row">${esc(short)}</th><td data-part="model-cost">${amount}</td>${cells.join('')}</tr>`;
+  });
+  const note = `By cost part (estimate).${left.length === 0 ? '' : ` Under 1% of the repo's cost, left out: ${left.join(', ')}.`}`;
+  return (
+    `<div data-part="model-scroll"><table data-part="model-table"><thead><tr><th></th><th>cost</th>${head.join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` +
+    `<p data-part="parts-note" class="muted">${esc(note)}</p>`
+  );
+}
+
+// The breakdown of the pinned day or month `day` (a `unit`) of a chart whose repo series are
+// `series` and whose cost parts are `parts`' series: its donut by repo (repoDonut), `picked` the
+// repo picked; then the picked repo's line, its cost, cost per call and context tokens per call,
+// and the table of its models by cost part (modelTable). `Nothing on this day` (or month) when no
+// repo cost anything.
+function breakdown({ repos }: SpendDay, unit: string, series: RepoChart['series'], parts: SpendChart['series'], picked: string | null) {
+  if (repos.length === 0) return `<p data-part="nothing" class="muted">Nothing on this ${unit}</p>`;
+  const ring = repoDonut(
+    `Cost of the ${unit} by repo`,
+    repos.map(({ name, short, cost }) => ({ name, short, value: cost, amount: formatCost(cost) })),
+    series,
+    picked,
+  );
+  const repo = repos.find(({ name }) => name === ring.picked);
+  if (!repo) return ring.html;
+  const figure = (value: string) => `<span class="num">${esc(value)}</span>`;
+  const line =
+    `<div data-part="picked-line" title="${esc(repo.name)}">${esc(repo.short)} · ${figure(formatCost(repo.cost))} · ${figure(formatCost(repo.perCall))} per call · ` +
+    `${figure(orNa(repo.contextPerCall, formatCompact))} tokens of context per call · by model:</div>`;
+  return `${ring.html}${line}${modelTable(repo.models, repo.cost, parts)}`;
+}
+
+// The Spend tab of `answer`, with the day or month `pinned` pinned on its chart when given, and
+// its breakdown with the repo `picked` picked (the first when none is, or it is not on the
+// donut); '' when it holds no Spend tab.
+export function spendTab({ range, spend, notRead, progress }: RangeAnswer, pinned: string | null = null, picked: string | null = null): string {
   if (!spend) return '';
-  const { cost, calls, tokens, chart, byRepo, byModel, byHarness, costliest } = spend;
+  const { cost, calls, tokens, chart, parts, days, byRepo, byModel, byHarness, costliest } = spend;
   const head = readNotes({ notRead, progress }) + tiles(range, spend);
   if (cost === 0 && calls === 0 && tokens === 0) return head + emptyState();
-  const over = chart
-    ? titled('Cost over time', range === 'year' ? 'What each month cost, by model' : 'What each day cost, by model', daysChart('cost', [{ kind: 'stack', name: 'cost', title: 'Cost', chart, format: formatCost, label: usdLabel }]))
-    : '';
+  const shown = parts && partsShown(parts);
+  const unit = range === 'year' ? 'month' : 'day';
+  const day = pinned === null ? undefined : days?.find(({ key }) => key === pinned);
+  const over =
+    chart && shown
+      ? titled(
+          'Cost over time',
+          `What each ${unit} cost, by repo and by what it paid for`,
+          daysChart('cost', [
+            { kind: 'stack', name: 'repo', title: 'Cost, by repo', chart, format: formatCost, label: usdLabel },
+            { kind: 'stack', name: 'parts', title: 'Cost, by cost part (estimate)', chart: shown, format: formatCost, label: usdLabel, colours: shown.series.map(({ name }) => PART_KINDS[name]) },
+          ], pinned, day && parts ? breakdown(day, unit, chart.series, parts.series, picked) : ''),
+        )
+      : '';
   const lists =
     list('repo', 'By repo', 'What each repo cost, by its origin, else its folder', byRepo) +
     list('model', 'By model', 'What each model cost, with its provider where the harness logs one', byModel) +

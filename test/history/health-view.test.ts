@@ -1,15 +1,17 @@
 // The data engineering of the Health tab's view (src/history/views.ts) that the page only draws:
 // the failure rate over the model calls, the change against the previous period, the failures per
-// day or month stacked by type, the reply times on one log-scaled axis, and the totals of the cut
-// calls and the thinking tokens. Over the real store in a temporary home, written to directly as
-// the store's own tests do.
+// day or month stacked by repo, the reply times on one log-scaled axis and per day, and the totals
+// of the cut calls and the thinking tokens. Over the real store in a temporary home, written to
+// directly as the store's own tests do; the reply time per day is drawn too (src/live/health.ts).
 import assert from 'node:assert/strict';
 import { afterEach, describe, test } from 'node:test';
 import { LINE_FIGURES } from '../../src/core/insights.js';
 import { replyBucket } from '../../src/core/reply-times.js';
 import { HISTORY_VERSION, openStore, type Store } from '../../src/history/store.ts';
 import { healthView } from '../../src/history/views.ts';
+import { healthTab } from '../../src/live/health.ts';
 import { tempHome } from '../helpers/files.ts';
+import { attr, parts, text } from '../helpers/markup.ts';
 
 let store: Store | undefined;
 afterEach(() => {
@@ -23,15 +25,15 @@ const NOW = new Date(2026, 10, 28, 15).getTime();
 const figuresOf = (some: Record<string, number>) => ({ ...Object.fromEntries(LINE_FIGURES.map((name) => [name, 0])), ...some });
 
 // A line of `model` on `day`: its figures, and the replies it holds as reply time in ms -> how many.
-type Made = { day: string; model?: string; harness?: string; figures?: Record<string, number>; replies?: Record<number, number> };
+type Made = { day: string; model?: string; harness?: string; repo?: string; figures?: Record<string, number>; replies?: Record<number, number> };
 
 // A store holding the lines `made`, each as a read of its own.
 async function storeWith(made: Made[]) {
   store = await openStore(tempHome());
-  made.forEach(({ day, model = 'p/m', harness = 'omp', figures = {}, replies = {} }, i) => {
+  made.forEach(({ day, model = 'p/m', harness = 'omp', repo = '/work/api', figures = {}, replies = {} }, i) => {
     const file = { host: 'local', harness, path: `/${i}.jsonl`, pos: 1, size: 1, mtimeMs: 1, version: HISTORY_VERSION, state: null };
     const buckets = Object.fromEntries(Object.entries(replies).map(([ms, count]) => [replyBucket(Number(ms)), count]));
-    store!.saveRead(file, { session: 's', repo: '/work/api', lines: [{ day, model, figures: figuresOf(figures), replies: buckets }], restarted: false });
+    store!.saveRead(file, { session: 's', repo, lines: [{ day, model, figures: figuresOf(figures), replies: buckets }], restarted: false });
   });
   return store;
 }
@@ -95,32 +97,32 @@ describe('the previous period', () => {
 });
 
 describe('failures over time', () => {
-  test('stacked by type per day, each bucket total equal to its failed calls, whose sum is the failed figure', async () => {
+  test('stacked by repo per day, each bucket total equal to its failed calls, whose sum is the failed figure', async () => {
     const s = await storeWith([
-      { day: '2026-11-24', figures: { failNetwork: 2, failServer: 1 } },
-      { day: '2026-11-24', model: 'q/n', figures: { failNetwork: 1 } },
+      { day: '2026-11-24', figures: { cost: 2, failNetwork: 2, failServer: 1 } },
+      { day: '2026-11-24', model: 'q/n', repo: '/work/web', figures: { cost: 1, failNetwork: 1 } },
       { day: '2026-11-26', figures: { failAuth: 5 } },
     ]);
 
     const { chart, failed } = healthView(s, 'week', NOW, null);
 
-    assert.deepEqual(chart!.series.map(({ name }) => name), ['network', 'auth', 'server']);
+    assert.deepEqual(chart!.series.map(({ name, place }) => [name, place]), [['/work/api', 0], ['/work/web', 1]]);
     assert.equal(chart!.points.length, 7);
     const bucket = (key: string) => chart!.points.find((point) => point.key === key)!;
-    assert.deepEqual(bucket('2026-11-24').values, [3, 0, 1]);
-    assert.deepEqual(bucket('2026-11-26').values, [0, 5, 0]);
+    assert.deepEqual(bucket('2026-11-24').values, [3, 1]);
+    assert.deepEqual(bucket('2026-11-26').values, [5, 0]);
     assert.equal(bucket('2026-11-25').total, 0);
     for (const { total, values } of chart!.points) assert.equal(total, values.reduce((sum: number, v) => sum + (v as number), 0));
     assert.equal(chart!.points.reduce((sum, { total }) => sum + (total as number), 0), failed);
   });
 
   test('a Year stacks by month; Day has no chart; no failure, no series', async () => {
-    const s = await storeWith([{ day: '2026-10-03', figures: { failRateLimit: 2 } }, { day: '2026-11-03', figures: { failRateLimit: 1, failNotFound: 1 } }]);
+    const s = await storeWith([{ day: '2026-10-03', figures: { cost: 1, failRateLimit: 2 } }, { day: '2026-11-03', figures: { failRateLimit: 1, failNotFound: 1 } }]);
 
     const year = healthView(s, 'year', NOW, null).chart!;
     assert.equal(year.points.length, 12);
-    assert.deepEqual(year.series.map(({ name }) => name), ['not found', 'rate limit']);
-    assert.deepEqual(year.points.find(({ key }) => key === '2026-11')!.values, [1, 1]);
+    assert.deepEqual(year.series.map(({ name }) => name), ['/work/api']);
+    assert.deepEqual(year.points.find(({ key }) => key === '2026-11')!.values, [2]);
     assert.equal(healthView(s, 'day', NOW, null).chart, null);
 
     const calm = healthView(await storeWith([{ day: '2026-11-27', figures: { calls: 3 } }]), 'week', NOW, null);
@@ -187,6 +189,49 @@ describe('reply times', () => {
   });
 });
 
+describe('reply time per day', () => {
+  test('Typical and slow reply time per day', async () => {
+    const s = await storeWith([
+      { day: '2026-11-25', figures: { calls: 1, failServer: 1 } },
+      { day: '2026-11-26', model: 'a/fast', figures: { calls: 90 }, replies: { 2000: 90 } },
+      { day: '2026-11-26', model: 'b/slow', figures: { calls: 10 }, replies: { 60_000: 10 } },
+    ]);
+
+    const view = healthView(s, 'week', NOW, null);
+
+    const day = view.replyTimes!.find(({ key }) => key === '2026-11-26')!;
+    assert.ok(Math.abs((day.typical as number) / 2000 - 1) <= 0.1, String(day.typical));
+    assert.ok(Math.abs((day.slow as number) / 60_000 - 1) <= 0.1, String(day.slow));
+    const [chart] = parts(healthTab({ request: 1, tab: 'health', range: 'week', spend: null, cache: null, health: view, notRead: [], progress: null }), 'data-name', 'Failures over time');
+    assert.deepEqual(parts(chart, 'data-band-name').map((name) => attr(name, 'data-band-name')), ['failed', 'rate', 'reply']);
+  });
+
+  test('A day without a reply breaks the reply time lines', async () => {
+    const s = await storeWith([
+      { day: '2026-11-25', figures: { calls: 1, failServer: 1 }, replies: { 1000: 1 } },
+      { day: '2026-11-26', figures: { calls: 1 }, replies: { 2000: 1 } },
+      { day: '2026-11-27', figures: { calls: 3 } },
+      { day: '2026-11-28', figures: { calls: 1 }, replies: { 3000: 1 } },
+    ]);
+
+    const view = healthView(s, 'week', NOW, null);
+
+    assert.deepEqual(view.replyTimes!.find(({ key }) => key === '2026-11-27'), { key: '2026-11-27', typical: 'n/a', slow: 'n/a' });
+    const [chart] = parts(healthTab({ request: 1, tab: 'health', range: 'week', spend: null, cache: null, health: view, notRead: [], progress: null }), 'data-name', 'Failures over time');
+    for (const line of ['typical', 'slow']) {
+      const [layer] = parts(chart, 'data-layer', line);
+      assert.equal(attr(layer, 'data-band'), 'reply');
+      // 25 and 26 November joined, then 28 November on its own
+      assert.equal(attr(parts(layer, 'data-line')[0], 'd')!.match(/M/g)!.length, 2);
+      const [point] = parts(layer, 'data-key', '2026-11-27');
+      assert.equal(attr(point, 'data-v'), 'n/a');
+      assert.equal(attr(point, 'd'), undefined);
+    }
+    const days = parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'failed').map((point) => attr(point, 'data-key'));
+    assert.match(text(parts(chart, 'data-box')[days.indexOf('2026-11-27')]), /Reply time typical n\/a slow n\/a$/);
+  });
+});
+
 describe('cut calls and thinking tokens in all', () => {
   test('the cut calls with their cost, n/a when one logged none; thinking tokens n/a without a model that logs them', async () => {
     const s = await storeWith([
@@ -202,5 +247,30 @@ describe('cut calls and thinking tokens in all', () => {
     const unread = healthView(await storeWith([{ day: '2026-11-27', harness: 'claude', figures: { calls: 1, cutCalls: 1, cutCostNa: 1 } }]), 'week', NOW, null);
     assert.deepEqual(unread.cutTotal, { calls: 1, cost: 'n/a' });
     assert.equal(unread.thinkingTotal, 'n/a');
+  });
+});
+
+describe('the breakdown of each day', () => {
+  test("A heavy Health month stays under Orca's limit", async () => {
+    const LIMIT = 1_048_576;
+    store = await openStore(tempHome());
+    // the 30 days of the Month that ends on 28 November, each with 40 repos with failed calls of every type and reply times
+    const days = Array.from({ length: 30 }, (_, i) => {
+      const at = new Date(2026, 9, 30 + i);
+      return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+    });
+    const every = Object.fromEntries(['failNetwork', 'failAuth', 'failNotFound', 'failRateLimit', 'failServer', 'failOther'].map((name, k) => [name, k + 1]));
+    const replies = Object.fromEntries([800, 2_000, 9_000, 40_000].map((ms) => [replyBucket(ms), 3]));
+    for (let r = 0; r < 40; r++) {
+      const file = { host: 'local', harness: 'omp', path: `/${r}.jsonl`, pos: 1, size: 1, mtimeMs: 1, version: HISTORY_VERSION, state: null };
+      const lines = days.map((day) => ({ day, model: 'p/m', figures: figuresOf({ calls: 30, cost: 1 + r, ...every }), replies }));
+      store.saveRead(file, { session: `s${r}`, repo: `https://git.example.com/a-team-of-${r}/a-service-with-a-long-name-${r}.git`, lines, restarted: false });
+    }
+
+    const view = healthView(store, 'month', NOW, null);
+
+    assert.equal(view.days!.length, 30);
+    for (const { repos } of view.days!) assert.deepEqual(repos.map(({ name }) => name).slice(5), ['others']);
+    assert.ok(Buffer.byteLength(JSON.stringify(view)) < LIMIT, String(Buffer.byteLength(JSON.stringify(view))));
   });
 });

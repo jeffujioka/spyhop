@@ -10,9 +10,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { workspace, opencodeSession, type OpencodeCall } from '../helpers/agent-cards.ts';
 import { tempHome } from '../helpers/files.ts';
+import { LINE_FIGURES } from '../../src/core/insights.js';
 import { healthTab } from '../../src/live/health.ts';
+import { STYLE } from '../../src/live/style.ts';
 import type { HealthView, RangeAnswer } from '../../src/protocol.ts';
-import { STORE_FILE } from '../../src/history/store.ts';
+import { HISTORY_VERSION, openStore, STORE_FILE } from '../../src/history/store.ts';
+import { healthView } from '../../src/history/views.ts';
 import { caughtUp, rangeOf } from '../helpers/history.ts';
 import { claudeSession, ompSession, mountOn, type OmpCall, openLive, openOnFleet } from '../helpers/live.ts';
 import { attr, barsOf, figure, parts, text } from '../helpers/markup.ts';
@@ -314,8 +317,8 @@ const VIEW: HealthView = {
   change: 1,
   chart: {
     series: [
-      { name: 'network', short: 'network', provider: null },
-      { name: 'server', short: 'server', provider: null },
+      { name: 'https://host/pub/level5.git', short: 'pub/level5', provider: null, place: 0 },
+      { name: 'others', short: 'others', provider: null, place: null },
     ],
     points: [
       { key: '2026-11-26', total: 3, values: [2, 1] },
@@ -325,6 +328,16 @@ const VIEW: HealthView = {
   rates: [
     { key: '2026-11-26', v: 0.003 },
     { key: '2026-11-27', v: 0.001 },
+  ],
+  days: [
+    {
+      key: '2026-11-26',
+      repos: [
+        { name: 'https://host/pub/level5.git', short: 'pub/level5', failed: 2, rate: 0.004, types: [{ type: 'network', failed: 2 }] },
+        { name: 'others', short: 'others', failed: 1, rate: 0.002, types: [{ type: 'server', failed: 1 }] },
+      ],
+    },
+    { key: '2026-11-27', repos: [{ name: 'others', short: 'others', failed: 1, rate: 0.001, types: [{ type: 'server', failed: 1 }] }] },
   ],
   byType: [
     { name: 'network', count: 2 },
@@ -336,6 +349,10 @@ const VIEW: HealthView = {
   retriesLeftOut: [],
   replies: [],
   axis: null,
+  replyTimes: [
+    { key: '2026-11-26', typical: 'n/a', slow: 'n/a' },
+    { key: '2026-11-27', typical: 'n/a', slow: 'n/a' },
+  ],
   cut: [],
   cutTotal: { calls: 0, cost: 0 },
   cutLeftOut: [],
@@ -359,17 +376,17 @@ test('The failed calls tile reads the rate over the model calls and the change a
   assert.equal(text(parts(drawn({ rate: 'n/a', calls: 'n/a' }), 'data-part', 'failure-rate')[0]), 'n/a');
 });
 
-test('The chart over time stacks the failures in the colours of the by-type bars', () => {
+test('Failed by type stays beside the chart by repo', () => {
   const html = drawn();
 
-  const [chart] = parts(html, 'data-name', 'Failures over time');
-  const layer = (name: string) => attr(parts(chart, 'data-layer', name)[0], 'class');
+  // each type's row in its type's colour
   const bar = (name: string) => attr(parts(parts(html, 'data-list', 'failed-type')[0], 'data-name', name)[0], 'class')!.match(/k-\w+/)![0];
-  assert.equal(layer('network'), bar('network'));
-  assert.equal(layer('server'), bar('server'));
-  assert.notEqual(bar('network'), bar('server'));
+  assert.deepEqual([bar('network'), bar('server')], ['k-s1', 'k-s5']);
+  // the chart's series are its repos, each in the colour of its place, none a failure type
+  const [chart] = parts(html, 'data-name', 'Failures over time');
+  assert.deepEqual(parts(chart, 'data-layer').map((layer) => [attr(layer, 'data-layer'), attr(layer, 'class')]), [['https://host/pub/level5.git', 'k-s1'], ['others', 'k-others']]);
   // Day has no chart
-  assert.equal(parts(drawn({ chart: null }, 'day'), 'data-name', 'Failures over time').length, 0);
+  assert.equal(parts(drawn({ chart: null, rates: null, replyTimes: null }, 'day'), 'data-name', 'Failures over time').length, 0);
 });
 
 test("The chart over time has a band of the failed share of the model calls on a scale of its own", () => {
@@ -379,10 +396,65 @@ test("The chart over time has a band of the failed share of the model calls on a
   const labels = parts(chart, 'data-label').filter((label) => attr(label, 'data-band') === 'rate').map((label) => text(label));
   assert.deepEqual(labels, ['0.2%', '0.4%']);
   assert.deepEqual(parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'rate').map((point) => attr(point, 'data-v')), ['0.003', '0.001']);
-  assert.match(text(parts(chart, 'data-part', 'readout')[0]), /26 November Failed calls 3 network 2 server 1 Share of calls 0\.3%/);
+  assert.match(text(parts(chart, 'data-part', 'readout')[0]), /26 November Failed calls 3 pub\/level5 2 others 1 Share of calls 0\.3%/);
   // without a share to draw the chart is the failed calls' alone
   const [alone] = parts(drawn({ rates: null }), 'data-name', 'Failures over time');
   assert.equal(parts(alone, 'data-band-name').length, 0);
+});
+
+// A Health range with reply times and no failed call.
+const REPLY_ONLY: Partial<HealthView> = {
+  failed: 0,
+  rate: 0,
+  change: 'n/a',
+  previousFailed: 'n/a',
+  byType: [],
+  byHost: [],
+  byProvider: [],
+  chart: { series: [], points: ['2026-11-26', '2026-11-27'].map((key) => ({ key, total: 0, values: [] })) },
+  rates: ['2026-11-26', '2026-11-27'].map((key) => ({ key, v: 0 })),
+  days: ['2026-11-26', '2026-11-27'].map((key) => ({ key, repos: [] })),
+  replyTimes: [
+    { key: '2026-11-26', typical: 2000, slow: 30_000 },
+    { key: '2026-11-27', typical: 3000, slow: 45_000 },
+  ],
+};
+
+test('Reply time band without a failed call', () => {
+  const html = drawn(REPLY_ONLY);
+
+  const [chart] = parts(html, 'data-name', 'Failures over time');
+  assert.deepEqual([...new Set(parts(chart, 'data-band').map((part) => attr(part, 'data-band')))], ['reply']);
+  assert.equal(parts(chart, 'data-band-name').length, 0);
+  // its scale in times
+  assert.ok(parts(chart, 'data-label').length > 0 && parts(chart, 'data-label').every((label) => /^\d+(\.\d+)?(ms|s|m)$/.test(text(label))), chart);
+  assert.match(text(parts(chart, 'data-box')[0]), /^26 November Reply time typical 2\.0s slow 30\.0s$/);
+});
+
+test('A pinned day of a range with reply times and no failed call', () => {
+  const html = healthTab({ request: 1, tab: 'health', range: 'week', spend: null, cache: null, health: { ...VIEW, ...REPLY_ONLY }, notRead: [], progress: null }, '2026-11-26');
+
+  const [chart] = parts(html, 'data-name', 'Failures over time');
+  assert.deepEqual([...new Set(parts(chart, 'data-band').map((part) => attr(part, 'data-band')))], ['reply']);
+  assert.match(text(parts(chart, 'data-box')[0]), /^26 November Reply time typical 2\.0s slow 30\.0s pinned/);
+  assert.equal(text(breakdownOf(html)), 'No failed model calls on this day');
+});
+
+test('Reply time lines have colours of their own, none a repo has', () => {
+  const [chart] = parts(drawn({ replyTimes: REPLY_ONLY.replyTimes }), 'data-name', 'Failures over time');
+
+  const classes = Object.fromEntries(parts(chart, 'data-layer').map((layer) => [attr(layer, 'data-layer'), attr(layer, 'class')]));
+  assert.equal(classes['https://host/pub/level5.git'], 'k-s1');
+  assert.deepEqual([classes.typical, classes.slow], ['k-typical', 'k-slow']);
+  assert.match(STYLE, /\.k-typical \{ --k: var\(--spy-typical\); \}/);
+  assert.match(STYLE, /\.k-slow \{ --k: var\(--spy-slow\); \}/);
+  // in each theme a colour that no repo's place, nor others, is drawn in
+  for (const theme of ['dark', 'light']) {
+    const block = new RegExp(`html\\.${theme} \\{([^}]*)\\}`).exec(STYLE)![1];
+    const colour = (name: string) => new RegExp(`--spy-${name}: (#[0-9a-f]{6});`).exec(block)?.[1];
+    const repos = ['s1', 's2', 's3', 's4', 's5', 's6', 'others'].map(colour);
+    for (const line of ['typical', 'slow']) assert.ok(colour(line) && !repos.includes(colour(line)), `${theme} ${line}: ${colour(line)}`);
+  }
 });
 
 test('A range with no failed call says so and draws the tiles at 0', () => {
@@ -403,7 +475,13 @@ test('Reply times: the slowest 12 are named and the rest open under show all', (
   assert.match(text(more), /^show all 14/);
   assert.equal(parts(more, 'data-name').length, 2);
   assert.equal(parts(list, 'data-name').length, 14);
-  assert.equal(parts(list, 'class', 'rdot').length, 14);
+  // each list mark, legend included, in the colour of its line in the chart
+  assert.equal(parts(list, 'class', 'rdot k-typical').length, 14);
+  assert.equal(parts(list, 'class', 'rbar k-slow').length, 14);
+  const legend = parts(html, 'class', 'row key muted').find((row) => row.includes('typical'))!;
+  assert.deepEqual([parts(legend, 'class', 'rdot k-typical').length, parts(legend, 'class', 'rbar k-slow').length], [1, 1]);
+  assert.match(STYLE, /\.rbar \{[^}]*background: var\(--k\);/);
+  assert.match(STYLE, /\.rdot \{[^}]*background: var\(--k\);/);
   assert.doesNotMatch(html, /<script/);
   // the axis names its round times once
   assert.deepEqual(parts(html, 'class', 'raxis muted').map((axis) => parts(axis, 'class', 'num').map(text)), [['1s', '100s']]);
@@ -431,4 +509,78 @@ test('Long lists of models name the first 12 and open the rest under show all', 
   const [list] = parts(html, 'data-list', 'thinking');
   assert.equal(parts(list, 'data-name').length, 15);
   assert.equal(parts(parts(list, 'class', 'more-rows')[0], 'data-name').length, 3);
+});
+
+// The Health tab, with the day `pinned` pinned and the repo `picked` picked, of a Week over a
+// history store written to directly, as the store's own tests do: a daily line of each repo of
+// `days`' days with its figures.
+async function pinnedOf(days: Record<string, Record<string, Record<string, number>>>, pinned: string, picked: string | null = null) {
+  const store = await openStore(tempHome());
+  try {
+    Object.entries(days).forEach(([day, repos]) =>
+      Object.entries(repos).forEach(([repo, figures], i) => {
+        const file = { host: 'local', harness: 'omp', path: `/${day}-${i}.jsonl`, pos: 1, size: 1, mtimeMs: 1, version: HISTORY_VERSION, state: null };
+        const all = { ...Object.fromEntries(LINE_FIGURES.map((name: string) => [name, 0])), ...figures };
+        store.saveRead(file, { session: `${day}-${i}`, repo, lines: [{ day, model: 'p/m', figures: all }], restarted: false });
+      }),
+    );
+    const answer: RangeAnswer = { request: 1, tab: 'health', range: 'week', spend: null, cache: null, health: healthView(store, 'week', CLOCK, null), notRead: [], progress: null };
+    return healthTab(answer, pinned, picked);
+  } finally {
+    store.close();
+  }
+}
+
+// The breakdown of the day pinned on the Health tab `html`, under its readout.
+const breakdownOf = (html: string) => parts(html, 'data-part', 'breakdown')[0];
+
+test("Pinned day's failed calls by repo and the picked repo's types", async () => {
+  const level5 = 'https://host/pub/level5.git';
+  const html = await pinnedOf(
+    {
+      '2026-11-26': {
+        // 10 failed of its 5,000 calls, the failed ones too
+        [level5]: { calls: 4_990, cost: 50, failNetwork: 9, failServer: 1 },
+        'https://host/jeffujioka.git': { calls: 100, cost: 20, failAuth: 2 },
+      },
+    },
+    '2026-11-26',
+  );
+
+  const breakdown = breakdownOf(html);
+  const legend = parts(parts(breakdown, 'data-part', 'legend')[0], 'data-name');
+  assert.deepEqual(legend.map(text), ['pub/level5 10', 'jeffujioka 2']);
+  assert.deepEqual(legend.map((entry) => attr(entry, 'aria-pressed')), ['true', 'false']);
+  // each repo in its colour of the chart
+  const layer = parts(parts(html, 'data-chart', 'range-failed')[0], 'data-layer', level5)[0];
+  const slices = parts(parts(breakdown, 'data-chart', 'donut-repo')[0], 'data-slice').map((slice) => [attr(slice, 'data-slice'), attr(slice, 'class')]);
+  assert.deepEqual(slices[0], [level5, attr(layer, 'class')]);
+  assert.equal(text(parts(breakdown, 'data-part', 'picked-line')[0]), 'Failed calls of pub/level5 by type · its failure rate 0.2%');
+  // a column per type it had, most first, in its colour
+  const columns = parts(breakdown, 'data-part', 'type');
+  assert.deepEqual(
+    columns.map((column) => [figure(column, 'type-failed'), text(parts(column, 'data-part', 'type-name')[0])]),
+    [
+      ['9', 'network'],
+      ['1', 'server'],
+    ],
+  );
+  for (const column of columns) assert.equal(attr(parts(column, 'data-part', 'type-bar')[0], 'class'), attr(layer, 'class'));
+  // the other repo picked reads its own types
+  const other = breakdownOf(await pinnedOf({ '2026-11-26': { [level5]: { calls: 4_990, cost: 50, failNetwork: 9, failServer: 1 }, 'https://host/jeffujioka.git': { calls: 98, cost: 20, failAuth: 2 } } }, '2026-11-26', 'https://host/jeffujioka.git'));
+  assert.equal(text(parts(other, 'data-part', 'picked-line')[0]), 'Failed calls of jeffujioka by type · its failure rate 2%');
+  assert.deepEqual(parts(other, 'data-part', 'type-name').map(text), ['auth']);
+});
+
+test('A pinned day without a failed call draws no donut', async () => {
+  const html = await pinnedOf(
+    {
+      '2026-11-26': { 'https://host/pub/level5.git': { calls: 10, cost: 5, failNetwork: 1 } },
+      '2026-11-27': { 'https://host/pub/level5.git': { calls: 10, cost: 5 } },
+    },
+    '2026-11-27',
+  );
+
+  assert.equal(text(breakdownOf(html)), 'No failed model calls on this day');
+  assert.deepEqual(parts(html, 'data-chart').map((chart) => attr(chart, 'data-chart')), ['range-failed']);
 });

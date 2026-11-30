@@ -197,7 +197,9 @@ reaches the band's highest value; the values of the lines at one and two steps a
 the chart at its left. No two units share a scale. The Context band's scale fits its highest bar,
 in tokens, and with a window gives each line's share of it too (`100k · 10%`); the lines at 75%
 and 90% of the window, with their key, are drawn only when that scale reaches them. The cost
-bands' scales are in dollars, to as many decimals as a step under a cent needs. Under the burn
+bands' scales are in dollars: to the cent, or to as many decimals as a step under a cent needs;
+from a step of $1 in whole dollars (`$500`), and from $1,000 in thousands (`$1k`, `$1.5k`), so
+that a label fits on one line beside the chart. Under the burn
 rate chart are at most five times of day at round marks, at the smallest step of 1, 2, 5, 10, 15
 or 30 minutes, 1, 2, 3, 6 or 12 hours, or whole days, that keeps them to five; a span with no
 such mark gets its first and last times. Under the session chart, whose bars are spaced per model
@@ -235,6 +237,10 @@ A refresh keeps the line and the box, of a hovered or a focused chart, on the po
 time, or on the first point after it when that time is no longer a point, with the values the
 refresh gives it; a focused chart keeps the focus.
 
+A chart over time of a range tab can also pin a point, on a click or Enter, and a pinned point's
+line and box stay on it, whatever the pointer, the arrow keys or the focus do, until it is let go.
+Spend, Cache and Health says how a point is pinned and let go.
+
 ## Spend, Cache and Health
 
 Spend, Cache and Health are the range tabs. Each reads the history store (see What spyhop
@@ -248,9 +254,19 @@ it leaves out (`This leaves out Claude Code, which logs no retries.`). Each time
 (Week, Month, Year) has the axis values, time marks, crosshair, readout and keys of Live's charts,
 with a day or, for Year, a month as its points; its readout, fixed under the chart as the session
 chart's is, gives the point's day or month and, per band, the value of each series there, a name
-whole. Where a chart has two bands (Cache, Health), they share one axis of days or months, each
-has a scale of its own and its title at its top left, and one line crosses both. Every range tab
-starts with the same two lines when they apply:
+whole. Where a chart has more than one band (Spend, Cache, Health), they share one axis of days
+or months, each has a scale of its own and its title at its top left, and one line crosses them
+all. A click on a
+time chart pins the day, or month for Year, nearest the pointer, as does Enter on the focused
+chart for the point its line is on: the line and readout stay there whatever the pointer or the
+arrow keys do, the readout marked `pinned · Esc or click the day again` (`the month again`).
+A click on the pinned point, Enter on it or Escape lets it go, Escape leaving the line and
+readout on it; a click on another point pins that one. Until a point is shown the readout says
+`Point at the chart, or focus it and use ← and →, to read a day; click it or press Enter to pin
+it.` Under the pinned point's box the Spend, Cache and Health tabs' readouts give its breakdown by
+repo (see Spend, Cache and Health). A refresh keeps the pin and the repo picked in it; another tab or range lets
+them go, as does a refresh whose chart no longer holds the pinned point. Every range tab starts
+with the same two lines when they apply:
 
 - **Reading history: `<host>, <harness>, <n>%`**, a thin progress bar with that line, while a
   catch-up reads an Orca host's harness that was never read through, such as on the first
@@ -279,10 +295,32 @@ Tiles first:
 
 Then:
 
-- **Cost over time**, for Week, Month and Year: what each day cost, or each month for Year, as
-  stacked columns of the five costliest models of the range and `others`; its readout gives the
-  day's total and each model's cost. Day has no chart. An empty range draws the tiles and says `Nothing
-  in this range yet`.
+- **Cost over time**, for Week, Month and Year: what each day cost, or each month for Year, in
+  two bands on one time axis. `Cost, by repo` stacks the columns of the five costliest repos
+  of the range, by their short names, and `others`; `Cost, by cost part (estimate)` stacks the
+  same columns by what they paid for: cold-start rewrites, other cache writes, cache reads,
+  input not cached, output and `not split`, each in its colour, input not cached and `not
+  split` only where they are not 0. The parts are an estimate: a daily line's tokens at its
+  model's base rates of the Copilot price table, scaled to add up to its cost. A line is `not
+  split` when the table does not price its model or puts its other parts at 0, when its cost is
+  under its cold-start rewrites, or when it logs fewer cache writes than its cold starts wrote
+  again. The readout gives the day's total and each
+  repo's cost, then each part's. A pinned day, or month, gives under its box a donut of its cost
+  by repo: its five costliest, each in its colour of the chart, one that is not among the
+  range's five in the grey of `others`, then `others`; its legend gives each repo's cost (`n/a`,
+  with no slice, when a call of it logged none). Pressing a repo in the legend picks it, the
+  first picked until another is (`others` cannot be); the picked repo's line reads `<repo> ·
+  <cost> · <cost per call> per call · <tokens> tokens of context per call · by model:`, the
+  context being the prompt tokens read from the cache, written to it and sent not cached, then
+  a table of its models, its four costliest and `others`: a row each, titled by its id without
+  the provider (the full name in the row's `title`), with its cost and, under it, its share of
+  the repo's cost (`n/a` with no share when either is n/a, or the repo's is 0), then a column
+  per cost part that is at least 1% of the repo's cost. A cell is the model's amount of that
+  part to the cent, `-` for none, with under it a thin bar of its share of the model's cost in
+  the part's colour; a model whose cost is `n/a` has `-` and no bar. A note under the table
+  says the parts are an estimate and names the parts under 1% left out, with their amounts.
+  A pinned day with no cost reads `Nothing on this day`. Day has no chart. An empty range draws the tiles and says `Nothing in
+  this range yet`.
 - **By repo, By model, By harness**: the range's cost by each as ranked bars, costliest first,
   the six costliest named and the rest summed as `others`, each with its share of the list. A
   repo is named by its origin's `owner/name` or its folder's last part, a model by its id with
@@ -309,7 +347,15 @@ The Cache tab shows how well the prompt cache served the range, in the look of t
   months for Year. Its top band is the cache hit rate of each day, a gap where a day has no call,
   on a scale that starts at 80% or 90% when the rate never falls under it, so that a rate near
   100% is not a flat line (otherwise from 0%); its lower band stacks the cold starts of each day
-  by the same causes as **Cold starts by cause**.
+  by repo: the range's five costliest repos that had a cold start, each in its colour of the Spend
+  tab's chart, and `others`. A pinned day, or month, gives under its box a donut of its cold
+  starts by repo: its five costliest repos that had one, most cold starts first, each in its
+  colour of the Spend tab, one that is not among the range's five in the grey of `others`, then
+  `others`; its legend gives each repo's cold starts. Pressing a repo picks it, as on the Spend
+  tab; the picked repo's line reads `Cold starts of <repo> by cause · its hit rate <rate>`, its
+  hit rate that day, over a column per miss cause it had, most first, each with its count, in
+  the repo's colour and named as `Cold starts by cause` names it. A pinned day without a cold
+  start reads `No cold starts on this day`.
 - **Cold starts by cause**: the model calls that wrote the prompt to the cache again instead of
   reading it, as ranked bars in a colour each: the cache expired while the developer was away, the
   model was switched, the thinking level changed, a compaction came before it, or no cause spyhop
@@ -343,16 +389,28 @@ Tiles first:
   one of them logged none).
 - **Thinking tokens**, compact, the exact count in its title (`n/a` when no model logged any).
 
-Then, in a range with a failed call (otherwise a line says `No failed model calls in this range`):
+Then, a line `No failed model calls in this range` when the range has no failed call, and:
 
-- **Failures over time** (Week, Month and Year; Day has none): one chart of two bands on one axis
-  of days or months: the failed calls of each as stacked columns by type, and under them the share
-  of the model calls that failed, a line on a scale of its own that fits the rate (a tenth of a
-  percent is not drawn from 0 to 100%), a gap where a day has no call. A type keeps
-  its colour in the chart and in the list by type, and the columns total the failed figure.
-- **Failed by type**, **Failed by Orca host** and **Failed by provider**, most calls first, as
-  bars with the count and its share (a host or provider list names six rows and sums the rest
-  as `others`).
+- **Failures over time** (Week, Month and Year; Day has none), in a range with a failed call or
+  a reply time: one chart of up to three bands on one axis of days or months. In a range with a
+  failed call, its top band stacks the failed calls of each day by repo: the range's five
+  costliest repos that had a failed call, each in its colour of the Spend tab's chart, and
+  `others`, the columns totalling the failed figure; under it, `Share of calls`, the share of the
+  model calls that failed, a line on a scale of its own that fits the rate (a tenth of a percent
+  is not drawn from 0 to 100%), a gap where a day has no call. In a range with a reply time, its
+  `Reply time` band draws two lines, the typical (median) and the slow (95th percentile) reply
+  time of each day, every model's calls that ended without failure together, on a scale of
+  times. A pinned day, or month, gives under its box a donut of its failed calls by repo: its five
+  costliest repos that had one, most failed calls first, each in its colour of the Spend tab, one
+  that is not among the range's five in the grey of `others`, then `others`; its legend gives each
+  repo's failed calls. Pressing a repo picks it, as on the Spend tab; the picked repo's line reads
+  `Failed calls of <repo> by type · its failure rate <rate>`, its failed calls that day over its
+  calls, the failed ones too, over a column per failure type it had, most first, each with its
+  count, in the repo's colour and named as `Failed by type` names it. A pinned day without a
+  failed call reads `No failed model calls on this day`.
+- In a range with a failed call, **Failed by type**, **Failed by Orca host** and **Failed by
+  provider**, most calls first, as bars with the count and its share (a host or provider list
+  names six rows and sums the rest as `others`); a type keeps its colour in the list by type.
 
 And, for every model:
 

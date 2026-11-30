@@ -1,20 +1,23 @@
 // The live panel's stylesheet, which src/panel.ts puts in a <style>. Orca's theme variables give
 // the background, text, cards, borders and accent, and Orca's fonts: sans for text, monospace
 // with tabular digits for every figure (`.num`). The plugin's own colours, of the context levels
-// (`--spy-ok|warning|hot|critical`), the chart series (`--spy-s1..s6`, `--spy-others`) and the
-// sub-agent kinds (`--spy-k1..k6`), are set once for Orca's dark theme and once for its light one,
-// by the class Orca puts on <html>, so a change of theme recolours the panel in place.
+// (`--spy-ok|warning|hot|critical`), the chart series (`--spy-s1..s6`, `--spy-others`), the Health
+// tab's reply time lines (`--spy-typical|slow`, colours no series has) and the sub-agent kinds
+// (`--spy-k1..k6`), are set once for Orca's dark theme and once for its light one, by the class
+// Orca puts on <html>, so a change of theme recolours the panel in place.
 // The panel works from 300 px wide: rows wrap, long words break, and no width is fixed over that.
 
 export const STYLE = `
 html.dark {
   --spy-ok: #3fb950; --spy-warning: #d29922; --spy-hot: #f0883e; --spy-critical: #f85149;
   --spy-s1: #58a6ff; --spy-s2: #bc8cff; --spy-s3: #f778ba; --spy-s4: #39c5cf; --spy-s5: #e3b341; --spy-s6: #7ee787; --spy-others: #8b949e;
+  --spy-typical: #ffa657; --spy-slow: #ff7b72;
   --spy-k1: #58a6ff; --spy-k2: #bc8cff; --spy-k3: #39c5cf; --spy-k4: #f778ba; --spy-k5: #e3b341; --spy-k6: #8b949e;
 }
 html.light {
   --spy-ok: #1a7f37; --spy-warning: #9a6700; --spy-hot: #bc4c00; --spy-critical: #cf222e;
   --spy-s1: #0969da; --spy-s2: #8250df; --spy-s3: #bf3989; --spy-s4: #1b7c83; --spy-s5: #9a6700; --spy-s6: #2da44e; --spy-others: #6e7781;
+  --spy-typical: #953800; --spy-slow: #a40e26;
   --spy-k1: #0969da; --spy-k2: #8250df; --spy-k3: #1b7c83; --spy-k4: #bf3989; --spy-k5: #9a6700; --spy-k6: #6e7781;
 }
 * { box-sizing: border-box; }
@@ -96,6 +99,11 @@ svg { display: block; }
 .k-uncached { --k: var(--spy-others); }
 .k-output { --k: var(--spy-s2); }
 .k-cost { --k: var(--spy-s5); }
+/* the Spend tab's cost part not split; its other parts are in the colours of the kinds of tokens and of a cold start */
+.k-not-split { --k: var(--spy-s6); }
+/* the Health tab's typical and slow reply time, in colours no repo's place has */
+.k-typical { --k: var(--spy-typical); }
+.k-slow { --k: var(--spy-slow); }
 [data-layer="own"], .k-own { --k: var(--spy-s1); }
 [data-layer="sub"], .k-sub { --k: var(--spy-s6); }
 [data-bar] rect { fill: var(--k); }
@@ -137,7 +145,8 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
    window in a label of the Context band goes under its tokens. */
 .session-chart .plot, .bands .plot { padding-left: 34px; }
 .session-chart .times, .bands .times { margin-left: 34px; }
-.session-chart .plot > [data-label], .bands .plot > [data-label] { left: 0; width: 32px; text-align: right; }
+/* a scale's value never breaks inside, as the body's overflow-wrap: anywhere would break $0.002 */
+.session-chart .plot > [data-label], .bands .plot > [data-label] { left: 0; width: 32px; text-align: right; overflow-wrap: normal; }
 .session-chart .share { display: block; }
 .session-chart .sep { display: none; }
 .plot > [data-band-name] {
@@ -169,6 +178,50 @@ button:hover { background: var(--orca-accent); color: var(--orca-accent-foregrou
 }
 .readout:has([data-box][data-on]) > [data-part="readout-hint"] { display: none; }
 [data-part="readout-hint"] { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 8px; text-align: center; }
+/* The mark of a pinned point's box, across the box under its groups; the pinned crosshair's line in full. */
+.readout > [data-box] > [data-part="pin-mark"] { grid-column: 1 / -1; }
+svg[data-pinned] [data-cross] line { opacity: 1; }
+/* A pinned point's breakdown, under its box across the readout: the donut by repo beside its
+   legend, whose entries pick a repo, the picked one marked; the picked repo's line; then the table of
+   its models. A donut is a ring of arcs, each a circle's stroke in its slice's colour. */
+.readout > [data-part="breakdown"] { grid-area: 2 / 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 9px; border-top: 1px solid var(--orca-border); }
+.donut-row { display: flex; align-items: center; gap: 10px; }
+svg.donut { flex: none; width: 72px; height: 72px; }
+svg.donut circle { fill: none; stroke: var(--k); stroke-width: 6; }
+.legend { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
+.legend .entry { display: flex; align-items: baseline; gap: 4px; padding: 1px 6px; border: 1px solid transparent; font-size: 11px; text-align: left; }
+.legend span.entry { color: var(--orca-muted-foreground); }
+.legend [aria-pressed="true"] { background: var(--orca-accent); color: var(--orca-accent-foreground); border-color: var(--orca-primary); }
+.legend i { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--k); }
+/* The table of the picked repo's models: a row each, its title (wrapping), its cost over its
+   share, and a column per cost part, each cell an amount over a thin bar in the part's colour.
+   Figures break nowhere and a title breaks only between its words, so the table is as wide as
+   they need; where the panel is narrower it scrolls sideways, its rows kept whole. */
+[data-part="model-scroll"] { overflow-x: auto; }
+[data-part="model-table"] { width: 100%; border-collapse: collapse; font-size: 10px; }
+[data-part="model-table"] th { padding: 2px 2px; font-size: 9.5px; line-height: 1.2; font-weight: 500; overflow-wrap: break-word; text-align: right; color: var(--orca-muted-foreground); }
+[data-part="model-table"] th[scope="row"] { text-align: left; overflow-wrap: break-word; }
+[data-part="model-table"] thead th i { display: inline-block; width: 8px; height: 8px; margin-right: 3px; border-radius: 2px; background: var(--k); }
+[data-part="model-table"] tbody tr { border-top: 1px solid var(--orca-border); }
+[data-part="model-table"] td { padding: 3px 2px; text-align: right; vertical-align: top; }
+[data-part="model-table"] td .num { display: block; overflow-wrap: normal; }
+[data-part="model-table"] td .strong { font-weight: 650; }
+[data-part="model-table"] td .meter { height: 3px; margin-top: 2px; }
+[data-part="model-table"] td .meter > i { background: var(--k); }
+@media (max-width: 24.9em) {
+  .readout > [data-part="breakdown"] { padding-inline: 5px; }
+  [data-part="model-table"] { font-size: 9px; }
+  [data-part="model-table"] th { font-size: 9px; }
+  [data-part="model-table"] td .num { letter-spacing: -0.03em; }
+}
+[data-part="parts-note"] { margin: 2px 0 0; font-size: 10.5px; }
+/* Cache's and Health's picked repo: a column per miss cause or failure type, its count over a
+   track it fills from the bottom as its count is of the most, in the repo's colour, and the
+   cause's or type's name under it. */
+.columns { display: flex; align-items: flex-start; gap: 8px; }
+.columns .column { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; gap: 2px; min-width: 0; font-size: 10.5px; text-align: center; }
+.columns .track { display: flex; align-items: flex-end; width: 18px; height: 44px; }
+.columns .track i { display: block; width: 100%; min-height: 1px; border-radius: 2px 2px 0 0; background: var(--k); }
 .box .head { margin-bottom: 4px; }
 .box .head .muted { font-size: 11px; }
 /* a list of model names, long ones: the name above its figures, each row a name line and a figures line */
@@ -208,6 +261,8 @@ section[data-part="figure"] {
 section[data-part="figure"] > .num { display: block; font-size: 17px; font-weight: 650; }
 [data-chart^="range-"] path { stroke: var(--spy-s1); stroke-width: 1.5; }
 [data-chart^="range-"] path[data-key] { stroke-width: 4; }
+/* each line of a band of several lines, such as Health's reply times, in its own colour */
+[data-chart^="range-"] g[data-layer] > path { stroke: var(--k); }
 /* the Trace: each lane's spans on one time axis; each sub-agent's row set in by its depth */
 [data-chart^="lane-"] { height: 12px; margin-top: 2px; }
 [data-chart^="lane-"] rect { fill: var(--spy-s1); }
@@ -273,11 +328,11 @@ section[data-part="figure"] > .num { display: block; font-size: 17px; font-weigh
 .rtrack { position: relative; height: 12px; margin: 0 5px; }
 .rtrack::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--orca-border); }
 .rtick { position: absolute; top: 3px; bottom: 3px; width: 1px; background: var(--orca-border); }
-.rbar { position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--spy-s2); opacity: .55; }
-.rdot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--spy-s1); box-shadow: 0 0 0 2px var(--orca-card); }
+.rbar { position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--k); opacity: .55; }
+.rdot { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--k); box-shadow: 0 0 0 2px var(--orca-card); }
 .key .rdot, .key .rbar { position: static; display: inline-block; vertical-align: middle; margin: 0 4px 0 0; }
-.key .rdot { width: 8px; height: 8px; box-shadow: none; background: var(--spy-s1); }
-.key .rbar { width: 14px; height: 4px; opacity: .55; background: var(--spy-s2); }
+.key .rdot { width: 8px; height: 8px; box-shadow: none; }
+.key .rbar { width: 14px; height: 4px; opacity: .55; }
 .more-rows > summary { margin-top: 4px; cursor: pointer; font-size: 11px; color: var(--orca-muted-foreground); }
 /* the Cache tab: the hit rate's area, time away's paired bars, the compaction chips and the hints */
 [data-chart] [data-area] path { fill: var(--spy-s1); fill-opacity: .16; stroke: none; }

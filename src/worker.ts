@@ -72,7 +72,7 @@ const keptKey = (part: number) => (part === 0 ? KEPT_KEY : `${KEPT_KEY}.${part}`
 const KEPT_WRITE_MS = 30 * 1000;
 
 // The Spend tab's view when the history store cannot be opened or read.
-const SPEND_NA: SpendView = { cost: 'n/a', tokens: 'n/a', calls: 'n/a', chart: null, byRepo: [], byModel: [], byHarness: [], costliest: [], sideCost: 'n/a', sources: null, previousCost: 'n/a', deltas: { cost: 'n/a', tokens: 'n/a', calls: 'n/a' }, costAtLeast: null, sideShare: 'n/a' };
+const SPEND_NA: SpendView = { cost: 'n/a', tokens: 'n/a', calls: 'n/a', chart: null, parts: null, days: null, byRepo: [], byModel: [], byHarness: [], costliest: [], sideCost: 'n/a', sources: null, previousCost: 'n/a', deltas: { cost: 'n/a', tokens: 'n/a', calls: 'n/a' }, costAtLeast: null, sideShare: 'n/a' };
 
 // The Cache tab's view when the history store cannot be opened or read.
 const CACHE_NA: CacheView = {
@@ -85,6 +85,7 @@ const CACHE_NA: CacheView = {
   parts: { read: 'n/a', write: 'n/a', uncached: 'n/a' },
   cold: { count: 'n/a', tokens: 'n/a', cost: null },
   stack: null,
+  days: null,
   previous: { hitRate: 'n/a' },
   deltas: { hitRate: 'n/a', cold: 'n/a', tokens: 'n/a', cost: 'n/a' },
 };
@@ -98,6 +99,8 @@ const HEALTH_NA: HealthView = {
   change: 'n/a',
   chart: null,
   rates: null,
+  days: null,
+  replyTimes: null,
   byType: [],
   byHost: [],
   byProvider: [],

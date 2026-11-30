@@ -183,14 +183,20 @@ export type RangePoint = { key: string; v: Num };
 // a row whose cost is n/a); the shares of a list sum to 1.
 export type SpendRow = { name: string; short: string; provider: string | null; cost: Num; share: Num };
 
-// A series of the Spend tab's stacked chart: a model as a row names it, or `others` for the rest.
+// A series of a range tab's stacked chart: its `name`, the `short` name its key and readout give
+// it, and the provider of a model, null for any other series; `others` sums the rest.
 export type StackSeries = { name: string; short: string; provider: string | null };
 
-// The Spend tab's cost over time, stacked: the `series` (the five costliest models of the range,
-// costliest first, then `others` when there are more), and a point per day or month: its `key`,
-// its `total` cost (n/a when a call of it logged none) and the cost of each series in it, in the
-// order of `series` (n/a likewise).
+// A range tab's stacked chart over time: its `series`, and a point per day or month: its `key`,
+// its `total` (for a cost, n/a when a call of it logged none) and the value of each series in it,
+// in the order of `series` (n/a likewise).
 export type SpendChart = { series: StackSeries[]; points: { key: string; total: Num; values: Num[] }[] };
+
+// A range tab's chart stacked by repo, a SpendChart whose series are the range's named repos, its
+// five costliest that cost anything, costliest first, that have any of the chart's figure in the
+// range, then `others` when another repo has any. Each series' `place` is its repo's place among
+// the named repos, 0 to 4, which gives it its colour on every tab; null for `others`.
+export type RepoChart = { series: (StackSeries & { place: number | null })[]; points: SpendChart['points'] };
 
 // A row of the Spend tab's costliest sessions: the session's id (`<host>\0<harness>\0<main file or
 // opencode root id>`), title, repo (and its short name), harness, the Orca host's name and whole cost, with its
@@ -198,9 +204,53 @@ export type SpendChart = { series: StackSeries[]; points: { key: string; total: 
 // none.
 export type CostlySession = { id: string; title: string; repo: string; repoShort: string; harness: string; host: string; cost: Num; card: string | null };
 
+// A slice of a pinned day's or month's breakdown on the Spend tab: a repo, or a model of a repo,
+// by its full `name` and its `short` name (`others` sums the rest), and its cost (n/a when a model
+// call of it logged none).
+export type SpendSlice = { name: string; short: string; cost: Num };
+
+// A repo of the breakdown of a day or month of the Spend tab (SpendView `days`): its cost per call
+// and context tokens per call (the prompt tokens it read from the cache, wrote to it and sent not
+// cached, over its model calls), each n/a without a call, the cost per call also when the cost is
+// n/a; and its models, its four costliest that cost anything, costliest first, a cost n/a
+// last, then `others` when another cost anything, each with its cost by cost part (an estimate,
+// in the order of SpendView `parts`' series; a line whose model call logged no cost in no part).
+export type SpendRepo = SpendSlice & { perCall: Num; contextPerCall: Num; models: (SpendSlice & { parts: number[] })[] };
+
+// The breakdown by repo of a day or month of a range tab's chart, by its key: its repos, each a
+// `Repo` of the tab, named as its key's donut names them; no repo when the day has none.
+export type RepoDay<Repo> = { key: string; repos: Repo[] };
+
+// The breakdown of a day or month of the Spend tab: its five costliest repos that cost anything,
+// costliest first, a cost n/a last, then `others` when another cost anything.
+export type SpendDay = RepoDay<SpendRepo>;
+
+// A repo of the breakdown of a day or month of the Cache tab (CacheView `days`), by its full
+// `name` and its `short` name (`others` sums the rest): its cold starts, its hit rate (n/a without
+// a token read, written or sent) and its cold starts of each miss cause it had, in the order of
+// the causes.
+export type CacheRepo = { name: string; short: string; cold: number; hitRate: Num; causes: { cause: string; cold: number }[] };
+
+// The breakdown of a day or month of the Cache tab: its five costliest repos that had a cold
+// start, most cold starts first, then `others` when another had one.
+export type CacheDay = RepoDay<CacheRepo>;
+
+// A repo of the breakdown of a day or month of the Health tab (HealthView `days`), by its full
+// `name` and its `short` name (`others` sums the rest): its failed calls, its failure `rate` (its
+// failed calls over every model call it made, the failed ones too) and its failed calls of each
+// type it had, in the order of the types, each named as HealthView `byType` names it.
+export type HealthRepo = { name: string; short: string; failed: number; rate: Num; types: { type: string; failed: number }[] };
+
+// The breakdown of a day or month of the Health tab: its five costliest repos that had a failed
+// call, most failed calls first, then `others` when another had one.
+export type HealthDay = RepoDay<HealthRepo>;
+
 // The Spend tab of a range (src/history/views.ts), over every session the history store holds,
 // sub-agents included: its cost (n/a when a model call of it logged none), tokens and model calls,
-// and its cost by day or month, null for Day; its cost by repo, by model (with its provider where
+// and its cost by day or month, null for Day; `parts`: its cost by day or month by cost part, an
+// estimate (its series the parts in their order: cold-start rewrites, other cache writes, cache
+// reads, input not cached, output and `not split`; a point's total its cost, n/a likewise, and a
+// line whose model call logged no cost in no part), null for Day; its cost by repo, by model (with its provider where
 // the harness logs one) and by harness, each costliest first, a cost n/a last; `costliest`: the
 // COSTLIEST costliest sessions that logged a model call in the range, costliest first, a cost n/a
 // last; the cost of omp's
@@ -211,13 +261,15 @@ export type CostlySession = { id: string; title: string; repo: string; repoShort
 // as a share of the previous (0.5 is 50% up), n/a when the previous period holds no line, a figure
 // of it is 0 or n/a, or this period's cost is n/a; `costAtLeast`: what could be read of a cost
 // that is n/a (null when it is not); and the side calls' share of the cost (n/a without a cost
-// to share). Every figure n/a, the lists empty, no chart and no sources when the store cannot be
-// opened.
+// to share). `days`: the breakdown by repo of each point of `chart`, in its order, null for Day.
+// Every figure n/a, the lists empty, no chart and no sources when the store cannot be opened.
 export type SpendView = {
   cost: Num;
   tokens: Num;
   calls: Num;
-  chart: SpendChart | null;
+  chart: RepoChart | null;
+  parts: SpendChart | null;
+  days: SpendDay[] | null;
   byRepo: SpendRow[];
   byModel: SpendRow[];
   byHarness: SpendRow[];
@@ -243,8 +295,9 @@ export type SpendView = {
 // not cached, which the hit rate is the first of; each cause's `share` of the cold starts (n/a
 // without any); `cold`, the cold starts of every cause: their count, the tokens they wrote again
 // and their cost (n/a when a cause's is, null when no cold start has one); `stack`, the cold
-// starts by day or month stacked by cause (only the causes that have any, null for Day), each
-// point's values counting those of its series; each time away's `coldShare` of its returns;
+// starts by day or month stacked by repo (null for Day), each point's values counting those of
+// its series; `days`, the breakdown by repo of each point of `stack`, in its order (null for
+// Day); each time away's `coldShare` of its returns;
 // `previous`, the hit rate of the previous period of the same length (n/a without a call), and
 // `deltas`, the change against it: of the hit rate in points of 1 (not as a share of it), of the
 // cold starts, the tokens they wrote again and their cost as a share of the previous period's,
@@ -258,7 +311,8 @@ export type CacheView = {
   compactions: { idle: Num; full: Num; manual: Num; inferred: Num };
   parts: { read: Num; write: Num; uncached: Num };
   cold: { count: Num; tokens: Num; cost: Num | null };
-  stack: SpendChart | null;
+  stack: RepoChart | null;
+  days: CacheDay[] | null;
   previous: { hitRate: Num };
   deltas: { hitRate: Num; cold: Num; tokens: Num; cost: Num };
 };
@@ -272,11 +326,15 @@ export type CacheView = {
 // same length (Day: yesterday; Week and Month: the 7 or 30 days before; Year: the twelve months
 // before) and the change against it as a share of it (0.5 is 50% up), n/a when the previous period
 // holds no line or no failed call, or the figure is n/a; `chart`: the failed calls by day or month
-// stacked by type, only the types that failed in the range, in the order of the types, each bucket's
-// total the sum of its values and all of them the failed figure, null for Day; `rates`: the failure
-// rate of each bucket of `chart`, same keys and order (failed over the calls made, the failed ones
-// too, n/a for a bucket with no call), null exactly when `chart` is; `retries`: the model
-// calls that failed and then succeeded on a retry, `retriesLeftOut`: the harnesses that log none;
+// stacked by repo, each bucket's total the sum of its values and all of them the failed figure,
+// null for Day; `rates`: the failure rate of each bucket of `chart`, same keys and order (failed
+// over the calls made, the failed ones too, n/a for a bucket with no call), null exactly when
+// `chart` is; `days`: the breakdown by repo of each bucket of `chart`, same keys and order, null
+// exactly when `chart` is; `replyTimes`: the `typical` (median) and `slow` (95th percentile) reply time in ms
+// of the calls of each bucket of `chart` that ended without failure, every model together, same
+// keys and order, both n/a for a bucket without such a call, null exactly when `chart` is;
+// `retries`: the model calls that failed and then succeeded on a retry, `retriesLeftOut`: the
+// harnesses that log none;
 // per model, slowest first (equal by model name), the `typical` (median) and `slow` (95th
 // percentile) reply time in ms of the calls that ended without failure, with the model's `short`
 // name and `provider` chip as the Spend tab's models have, and the places `from` and `to` of those
@@ -293,8 +351,10 @@ export type HealthView = {
   rate: Num;
   previousFailed: Num;
   change: Num;
-  chart: SpendChart | null;
+  chart: RepoChart | null;
   rates: RangePoint[] | null;
+  days: HealthDay[] | null;
+  replyTimes: { key: string; typical: Num; slow: Num }[] | null;
   byType: { name: string; count: number }[];
   byHost: { name: string; count: number }[];
   byProvider: { name: string; count: number }[];

@@ -98,6 +98,10 @@ export type Store = {
   // The reply times of the model calls of the days `from` to `to` (YYYY-MM-DD, both included), by
   // model: how many replies each bucket (`replyBucket`) holds, of every Orca host, repo and harness.
   replies(from: string, to: string): Map<string, Map<number, number>>;
+  // The reply times of the model calls of each of the days `from` to `to` (YYYY-MM-DD, both
+  // included) that holds any, by day: how many replies each bucket holds, of every model, Orca
+  // host, repo and harness.
+  dailyReplies(from: string, to: string): Map<string, Map<number, number>>;
   // The ids of the `limit` sessions of the highest whole cost (as `summary` counts it, a cost n/a
   // last) among those with a daily line of a model call (`calls` over 0) on the days `from` to
   // `to` (YYYY-MM-DD, both included); equal costs by id.
@@ -204,6 +208,18 @@ export async function openStore(home: string): Promise<Store> {
     INSERT INTO replies (file, session, day, repo, model, bucket, count) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (file, session, day, repo, model, bucket) DO UPDATE SET count = count + excluded.count`);
   const selectReplies = db.prepare('SELECT model, bucket, SUM(count) AS count FROM replies WHERE day BETWEEN ? AND ? GROUP BY model, bucket HAVING SUM(count) > 0');
+  const selectDailyReplies = db.prepare('SELECT day, bucket, SUM(count) AS count FROM replies WHERE day BETWEEN ? AND ? GROUP BY day, bucket HAVING SUM(count) > 0');
+  // The rows `rows` of a bucket and its count, by the value of their column `by`: how many replies
+  // each bucket holds.
+  const bucketsBy = (rows: Record<string, unknown>[], by: string) => {
+    const counts = new Map<string, Map<number, number>>();
+    for (const row of rows) {
+      const key = String(row[by]);
+      if (!counts.has(key)) counts.set(key, new Map());
+      counts.get(key)!.set(Number(row.bucket), Number(row.count));
+    }
+    return counts;
+  };
   const upsertLine = db.prepare(`
     INSERT INTO lines (file, session, day, repo, model, ${COLUMNS.join(', ')}) VALUES (?, ?, ?, ?, ?, ${COLUMNS.map(() => '?').join(', ')})
     ON CONFLICT (file, session, day, repo, model) DO UPDATE SET ${COLUMNS.map((column) => `${column} = ${column} + excluded.${column}`).join(', ')}`);
@@ -325,13 +341,10 @@ export async function openStore(home: string): Promise<Store> {
       }));
     },
     replies(from, to) {
-      const byModel = new Map<string, Map<number, number>>();
-      for (const row of selectReplies.all(from, to)) {
-        const model = String(row.model);
-        if (!byModel.has(model)) byModel.set(model, new Map());
-        byModel.get(model)!.set(Number(row.bucket), Number(row.count));
-      }
-      return byModel;
+      return bucketsBy(selectReplies.all(from, to), 'model');
+    },
+    dailyReplies(from, to) {
+      return bucketsBy(selectDailyReplies.all(from, to), 'day');
     },
     costliestIn(from, to, limit) {
       return selectCostliest.all(from, to, limit).map((row) => String(row.id));

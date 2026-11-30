@@ -18,6 +18,12 @@
 // tab or the range shown does nothing. The range is Day when the controller starts, and a range
 // tab keeps the one pressed last. An answer is drawn only on the screen, the card, the tab and the
 // range it was asked for.
+// A range tab's chart pins the day, or month, `pin:<key>` names (`YYYY-MM-DD` or `YYYY-MM`), or
+// lets it go when it is the one pinned, and `unpin` lets the pinned one go; the tab is drawn
+// again with it at once. `pick:<repo>` picks a repo of the pinned point's breakdown, drawn at
+// once; pinning a point picks none, which draws its first. A refresh of the tab and range keeps
+// the pin and the pick; another tab or range lets them go, as does an answer whose chart no longer
+// holds the pinned point.
 // A costliest session of the Spend tab without a Live card opens as a past session
 // (`past:<id>`): its screen is drawn at once and asks the worker for its summary and Trace, on
 // the range tabs' schedule; back, or an answer that holds none, draws the tab and range it was
@@ -35,7 +41,7 @@ import type { OrcaFrameApi } from 'orca/frame';
 import type { CardView, PastAnswer, Range, RangeAnswer, RangeTab, SessionView } from '../protocol.ts';
 import { type FleetView, fleetScreen } from './fleet.ts';
 import { pastScreen, sessionScreen } from './session.ts';
-import { tabBar, tabBody } from './tabs.ts';
+import { chartHolds, tabBar, tabBody } from './tabs.ts';
 
 // What the controller uses of Orca's Frame API (the global `orca` of an HTML panel).
 export type Frame = {
@@ -54,21 +60,25 @@ export type Drawing = { sameScreen: boolean };
 // The screen drawn: the fleet, the session of the card `id`, with the fleet's card of it (null
 // when the fleet drawn has none), its answer once one is in, whether every sub-agent is listed
 // (`showAll`) and whether Trace is pressed (`trace`), or the range tab `tab` over `range`, with
-// its answer once one is in.
+// its answer once one is in, the key of the day or month pinned on its chart (`pinned`, null
+// when none is) and the repo picked in its breakdown (`picked`, null when none is).
 type Screen =
   | { name: 'fleet' }
   | { name: 'session'; id: string; card: CardView | null; session: SessionView | null; showAll: boolean; trace: boolean }
   | { name: 'past'; id: string; from: { tab: RangeTab; range: Range }; past: PastAnswer['past'] }
-  | { name: 'range'; tab: RangeTab; range: Range; answer: RangeAnswer | null };
+  | { name: 'range'; tab: RangeTab; range: Range; answer: RangeAnswer | null; pinned: string | null; picked: string | null };
 
 const LIVE_TABS = tabBar('live', null);
 const LOADING = `<main data-screen="fleet">${LIVE_TABS}<p data-part="loading" class="muted">Reading the Orca agents</p></main>`;
 const EMPTY = `<main data-screen="fleet">${LIVE_TABS}<p class="muted">No Orca agents</p></main>`;
 const FLEET: Screen = { name: 'fleet' };
 
+// The range tab `tab` over `range`, before its answer is in, with no point pinned.
+const rangeTab = (tab: RangeTab, range: Range): Screen => ({ name: 'range', tab, range, answer: null, pinned: null, picked: null });
+
 // The range tab `screen`: its tab bar, then its answer, or a loading line until one is in.
-function rangeScreen({ tab, range, answer }: Extract<Screen, { name: 'range' }>) {
-  const body = answer ? tabBody(answer) : '<p data-part="loading" class="muted">Reading the history</p>';
+function rangeScreen({ tab, range, answer, pinned, picked }: Extract<Screen, { name: 'range' }>) {
+  const body = answer ? tabBody(answer, pinned, picked) : '<p data-part="loading" class="muted">Reading the history</p>';
   return `<main data-screen="range" data-tab="${tab}">${tabBar(tab, range)}${body}</main>`;
 }
 
@@ -140,12 +150,13 @@ export function createLive(frame: Frame, draw: (html: string, drawing: Drawing) 
               if (past) {
                 screen = { ...screen, past };
                 redraw();
-              } else switchTo({ name: 'range', tab: screen.from.tab, range: screen.from.range, answer: null });
+              } else switchTo(rangeTab(screen.from.tab, screen.from.range));
             }, kept)
         : asked.name === 'range'
           ? frame.plugin.request('spyhop.range', { request, tab: asked.tab, range: asked.range }).then((answer) => {
               if (closed || screen.name !== 'range' || screen.tab !== asked.tab || screen.range !== asked.range) return;
-              screen = { ...screen, answer };
+              const holds = screen.pinned !== null && chartHolds(answer, screen.pinned);
+              screen = { ...screen, answer, pinned: holds ? screen.pinned : null, picked: holds ? screen.picked : null };
               redraw();
             }, kept)
           : frame.plugin.request('spyhop.fleet', { request }).then((answer) => {
@@ -213,12 +224,22 @@ export function createLive(frame: Frame, draw: (html: string, drawing: Drawing) 
       if (screen.name !== 'fleet') switchTo(FLEET);
     } else if (target.startsWith('tab:')) {
       const tab = target.slice('tab:'.length) as RangeTab;
-      if (screen.name !== 'range' || screen.tab !== tab) switchTo({ name: 'range', tab, range, answer: null });
+      if (screen.name !== 'range' || screen.tab !== tab) switchTo(rangeTab(tab, range));
     } else if (target.startsWith('range:') && screen.name === 'range' && target !== `range:${screen.range}`) {
       range = target.slice('range:'.length) as Range;
-      switchTo({ ...screen, range, answer: null });
+      switchTo(rangeTab(screen.tab, range));
+    } else if (target.startsWith('pin:') && screen.name === 'range') {
+      const key = target.slice('pin:'.length);
+      screen = { ...screen, pinned: key === screen.pinned ? null : key, picked: null };
+      redraw();
+    } else if (target === 'unpin' && screen.name === 'range') {
+      screen = { ...screen, pinned: null, picked: null };
+      redraw();
+    } else if (target.startsWith('pick:') && screen.name === 'range' && screen.pinned !== null) {
+      screen = { ...screen, picked: decodeURIComponent(target.slice('pick:'.length)) };
+      redraw();
     } else if (target === 'back' && screen.name === 'past') {
-      switchTo({ name: 'range', tab: screen.from.tab, range: screen.from.range, answer: null });
+      switchTo(rangeTab(screen.from.tab, screen.from.range));
     } else if (target === 'back' && screen.name === 'session') {
       showFleet();
       redraw();

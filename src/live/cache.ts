@@ -3,7 +3,8 @@
 // its change against the previous period and a bar of the tokens read from the cache, written to it
 // and sent not cached, and its cold starts, the tokens they wrote again and their cost, each with
 // its change; for Week, Month and Year the hit rate over time as an area chart on a scale of 0 to
-// 100% and the cold starts over time stacked by cause; the cold starts by miss cause as ranked bars
+// 100% and the cold starts over time stacked by repo, whose pinned day or month gives its cold
+// starts by repo under the readout; the cold starts by miss cause as ranked bars
 // (the tokens they wrote again and their cost, with a note of the harnesses that log no such cost);
 // the returns by time away as paired bars of the returns and how many found the cache cold; the
 // compactions by kind; and a hint per cause other than `other` that has cold starts: each under
@@ -12,8 +13,8 @@
 
 import { formatCompact, formatCost, formatCount, formatPercent, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
-import type { CacheView, Num, Range, RangeAnswer } from '../protocol.ts';
-import { daysChart } from './charts.ts';
+import type { CacheDay, CacheView, Num, Range, RangeAnswer, RepoChart } from '../protocol.ts';
+import { daysChart, placeKind, repoColumns } from './charts.ts';
 import { type BarRow, barList, chip, deltaChip, emptyState, esc, num, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
 
 // Each miss cause: how a row names it, what happened, as a hint says it after the cold starts it
@@ -84,18 +85,44 @@ function coldStarts({ causes, costLeftOut }: CacheView) {
   return titled('Cold starts by cause', 'Model calls that wrote the prompt to the cache again instead of reading it, by what caused them: how many, the tokens written and what they cost', `${barList('cold', rows)}${note}`);
 }
 
+// The breakdown of the pinned day or month `day` (a `unit`) of a chart whose repo series are
+// `series` (repoColumns): its donut of cold starts by repo, `picked` the repo picked; then the
+// picked repo's line, with its hit rate, over a column per miss cause it had. `No cold starts on
+// this day` (or month) when no repo had one.
+function breakdown({ repos }: CacheDay, unit: string, series: RepoChart['series'], picked: string | null) {
+  return repoColumns(
+    repos,
+    {
+      label: `Cold starts of the ${unit} by repo`,
+      nothing: `No cold starts on this ${unit}`,
+      part: 'cause',
+      figure: 'cold',
+      value: ({ cold }) => cold,
+      line: ({ short, hitRate }) => `Cold starts of ${esc(short)} by cause · its hit rate <span class="num">${esc(formatPercent(hitRate))}</span>`,
+      columns: ({ causes }) => causes.map(({ cause, cold }) => ({ name: CAUSES[cause]?.name ?? cause, count: cold })),
+    },
+    series,
+    picked,
+  );
+}
+
 // The hit rate and the cold starts over time as one chart of two bands on one axis of days or
 // months: the hit rate when it is known on a day, on a scale that starts at 80% or 90% when it
-// never falls under it, and the cold starts stacked by cause when the range has more than one
-// day or month and a cold start; '' when it has neither.
-function overTime({ range, chart, stack }: { range: Range; chart: CacheView['chart']; stack: CacheView['stack'] }) {
+// never falls under it, and the cold starts stacked by repo, each repo in the colour of its place
+// on the Spend tab's chart, when the range has more than one day or month and a cold start, with
+// the day or month `pinned` pinned and its breakdown (`breakdown`) under the readout, `picked`
+// the repo picked in it; '' when it has neither.
+function overTime(range: Range, { chart, stack, days }: CacheView, pinned: string | null, picked: string | null) {
   const rate = chart?.some(({ v }) => v !== NA) ? [{ kind: 'share' as const, name: 'hitRate', title: 'Cache hit rate', points: chart, floor: true }] : [];
   const cold =
     stack && stack.points.length >= 2 && stack.series.length > 0
-      ? [{ kind: 'stack' as const, name: 'cold', title: 'Cold starts', chart: stack, format: formatCount, label: (v: number) => formatCount(+v.toFixed(1)), colours: stack.series.map(({ name }) => CAUSES[name]?.kind ?? 'k-others') }]
+      ? [{ kind: 'stack' as const, name: 'cold', title: 'Cold starts', chart: stack, format: formatCount, label: (v: number) => formatCount(+v.toFixed(1)), colours: stack.series.map(({ place }) => placeKind(place)) }]
       : [];
   const bands = [...rate, ...cold];
-  return bands.length === 0 ? '' : titled('Cache over time', range === 'year' ? 'The cache hit rate and how many cold starts, by cause, each month had' : 'The cache hit rate and how many cold starts, by cause, each day had', daysChart('cache', bands));
+  const unit = range === 'year' ? 'month' : 'day';
+  const day = pinned === null ? undefined : days?.find(({ key }) => key === pinned);
+  const more = day && stack ? breakdown(day, unit, stack.series, picked) : '';
+  return bands.length === 0 ? '' : titled('Cache over time', `The cache hit rate and how many cold starts, by repo, each ${unit} had`, daysChart('cache', bands, pinned, more));
 }
 
 // The returns by their time away: a row each with how many returns, how many found the cache
@@ -148,11 +175,13 @@ function hints({ causes }: CacheView) {
   return found.length === 0 ? '' : titled('Hints', 'What caused cold starts that could have been avoided, and what avoiding them would have saved', found.join(''));
 }
 
-// The Cache tab of `answer`; '' when it holds no Cache tab.
-export function cacheTab({ range, cache, notRead, progress }: RangeAnswer): string {
+// The Cache tab of `answer`, with the day or month `pinned` pinned on its chart when given, and
+// its breakdown with the repo `picked` picked (the first when none is, or it is not on the
+// donut); '' when it holds no Cache tab.
+export function cacheTab({ range, cache, notRead, progress }: RangeAnswer, pinned: string | null = null, picked: string | null = null): string {
   if (!cache) return '';
   const head = readNotes({ notRead, progress }) + tiles(range, cache);
   const empty = cache.hitRate === NA && cache.cold.count === 0 && cache.away.every(({ returns }) => returns === 0) && [cache.compactions.idle, cache.compactions.full, cache.compactions.manual].every((count) => count === 0);
   if (empty) return head + emptyState();
-  return `${head}${overTime({ range, chart: cache.chart, stack: cache.stack })}${coldStarts(cache)}${timeAway(cache)}${compactionKinds(cache)}${hints(cache)}`;
+  return `${head}${overTime(range, cache, pinned, picked)}${coldStarts(cache)}${timeAway(cache)}${compactionKinds(cache)}${hints(cache)}`;
 }

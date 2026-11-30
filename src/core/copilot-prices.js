@@ -68,6 +68,12 @@ export const COPILOT_PRICES = {
 // when the table holds neither.
 const priceOf = (model) => COPILOT_PRICES[model] ?? (model.endsWith('-1m') ? COPILOT_PRICES[model.slice(0, -3)] : undefined);
 
+// The base rates of the model a daily line names, `<provider>/<id>` (modelKey, src/core/insights.js):
+// the price of its id for a Copilot model the table holds; null for any other, such as a model
+// of another provider or one a harness logs with no provider.
+/** @returns {Rates | null} */
+export const lineRates = (model) => (model.startsWith(`${COPILOT}/`) ? (priceOf(model.slice(COPILOT.length + 1)) ?? null) : null);
+
 // The rates of `model` for a prompt of `prompt` tokens: its tier with the highest `over` below
 // the prompt, else its base rates; null when the table does not hold the model.
 function ratesOf(model, prompt) {
