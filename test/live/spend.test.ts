@@ -396,6 +396,22 @@ test('A pinned repo whose cost is n/a', async () => {
   assert.match(pickedLineOf(html), /^jeffujioka · n\/a · n\/a per call · /);
 });
 
+test('A model whose cost is n/a reads n/a under its donut', async () => {
+  const at = Date.parse('2026-11-26T12:00:00.000Z');
+  // a model that logged its cost, and one whose call logged none
+  const calls: OmpCall[] = [
+    { at, provider: 'anthropic', model: 'claude-opus-5-5', output: 100, cost: 20 },
+    { at: at + 1, provider: 'anthropic', model: 'claude-sonnet-5-5', output: 100 },
+  ];
+  const { answer } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: (home) => ompSession(home, join(home, 'jeffujioka'), { title: 'jeffujioka', calls }) });
+
+  const html = spendTab(answer, '2026-11-26');
+
+  const models = parts(breakdownOf(html), 'data-part', 'model');
+  assert.deepEqual(models.map((model) => text(parts(model, 'data-part', 'model-title')[0])), ['claude-opus-5-5', 'claude-sonnet-5-5']);
+  assert.deepEqual(models.map((model) => text(parts(model, 'data-part', 'model-cost')[0])), ['$20.00', 'n/a']);
+});
+
 test('A pinned day with no cost draws no donut', async () => {
   const { answer } = await rangeOf([], { tab: 'spend', range: 'week', now: CLOCK, prepare: spentOn({ '2026-11-26': 1 }) });
 
