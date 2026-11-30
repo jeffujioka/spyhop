@@ -20,15 +20,16 @@ const NOW = new Date(2026, 10, 28, 15).getTime();
 
 const figuresOf = (some: Record<string, number>) => ({ ...Object.fromEntries(LINE_FIGURES.map((name) => [name, 0])), ...some });
 
-// A line of `model` on `day`: one call of `cost` USD (n/a when `cost` is null) and `tokens`.
-type Spent = { day: string; model?: string; cost: number | null; tokens?: number; repo?: string; session?: string };
+// A line of `model` on `day`: one call of `cost` USD (n/a when `cost` is null) and `tokens`, with
+// the other daily line figures `more`.
+type Spent = { day: string; model?: string; cost: number | null; tokens?: number; repo?: string; session?: string; more?: Record<string, number> };
 
 // A store holding the lines `spent`, each as a read of its own.
 async function storeWith(spent: Spent[]) {
   store = await openStore(tempHome());
-  spent.forEach(({ day, model = 'm', cost, tokens = 100, repo = '/work/api', session = 's' }, i) => {
+  spent.forEach(({ day, model = 'm', cost, tokens = 100, repo = '/work/api', session = 's', more = {} }, i) => {
     const file = { host: 'local', harness: 'omp', path: `/${i}.jsonl`, pos: 1, size: 1, mtimeMs: 1, version: HISTORY_VERSION, state: null };
-    const figures = figuresOf({ calls: 1, tokens, cost: cost ?? 0, costNa: cost === null ? 1 : 0 });
+    const figures = figuresOf({ calls: 1, tokens, cost: cost ?? 0, costNa: cost === null ? 1 : 0, ...more });
     store!.saveRead(file, { session, repo, lines: [{ day, model, figures }], restarted: false });
   });
   return store;
@@ -199,5 +200,48 @@ describe('the stacks of the cost over time', () => {
     const year = spendView(s, 'year', NOW, null).chart!;
     assert.equal(year.points.length, 12);
     assert.equal(year.points.find(({ key }) => key === '2026-03')!.total, 2);
+  });
+});
+
+describe('the cost parts, an estimate', () => {
+  // A Copilot line costing $2.60 that read 1,000,000 tokens from the cache, wrote 300,000 to it, of
+  // which its cold starts wrote 100,000 again at a stored $0.50, sent none not cached and output 10,000.
+  const copilotLine: Spent = {
+    day: '2026-11-28',
+    model: 'github-copilot/claude-opus-5.5',
+    cost: 2.6,
+    more: { read: 1_000_000, write: 300_000, uncached: 0, output: 10_000, coldExpired: 1, coldTokensExpired: 100_000, coldCostExpired: 0.5 },
+  };
+  const close = (actual: unknown[], expected: number[]) => {
+    assert.equal(actual.length, expected.length);
+    actual.forEach((v, i) => assert.ok(typeof v === 'number' && Math.abs(v - expected[i]) < 1e-9, `part ${i}: ${String(v)} is not ${expected[i]}`));
+  };
+
+  test('Cost parts add up to the logged cost', async () => {
+    const { parts } = spendView(await storeWith([copilotLine]), 'week', NOW, null);
+
+    assert.deepEqual(parts!.series.map(({ short }) => short), ['cold-start rewrites', 'other cache writes', 'cache reads', 'input not cached', 'output', 'not split']);
+    assert.equal(parts!.points.length, 7);
+    const day = parts!.points.at(-1)!;
+    assert.equal(day.key, '2026-11-28');
+    close(day.values, [0.5, 1.5, 0.3, 0, 0.3, 0]);
+    assert.ok(Math.abs((day.total as number) - 2.6) < 1e-9);
+  });
+
+  test('A model the table does not price is not split', async () => {
+    const claude: Spent = { day: '2026-11-28', model: 'claude-opus-5-5', cost: 3, more: { read: 1_000_000, write: 300_000, output: 10_000 } };
+    const { parts } = spendView(await storeWith([claude]), 'week', NOW, null);
+
+    close(parts!.points.at(-1)!.values, [0, 0, 0, 0, 0, 3]);
+  });
+
+  test('A line without a logged cost is split into no part', async () => {
+    // a daily line of its own, of another repo, as a line of the same repo and model would sum into the first
+    const unlogged: Spent = { ...copilotLine, cost: null, repo: '/work/web', session: 't' };
+    const { parts } = spendView(await storeWith([copilotLine, unlogged]), 'week', NOW, null);
+
+    const day = parts!.points.at(-1)!;
+    close(day.values, [0.5, 1.5, 0.3, 0, 0.3, 0]);
+    assert.equal(day.total, 'n/a');
   });
 });

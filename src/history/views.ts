@@ -1,6 +1,7 @@
 // The range tabs' views of the history store (src/history/store.ts): each sums the daily lines of
 // a range (`rangeDays`, src/core/days.js).
 import { HARNESS_NAMES } from '../agent-cards.ts';
+import { CREDIT_USD, lineRates } from '../core/copilot-prices.js';
 import { rangeDays } from '../core/days.js';
 import { AWAY_BANDS, cap, MISS_CAUSES } from '../core/insights.js';
 import { FAILURE_TYPES, replyQuantile } from '../core/reply-times.js';
@@ -13,6 +14,58 @@ export const COSTLIEST = 10;
 // `before` with the cost of the daily line figures `figures` added: n/a once a model call it sums
 // logged none.
 const addCost = (before: Num, figures: DailyLine['figures']): Num => (before === 'n/a' || figures.costNa > 0 ? 'n/a' : before + figures.cost);
+
+// The cost parts, in their order: a series of the chart of the cost by cost part each.
+const COST_PARTS = [
+  { name: 'coldRewrites', short: 'cold-start rewrites', provider: null },
+  { name: 'cacheWrites', short: 'other cache writes', provider: null },
+  { name: 'cacheReads', short: 'cache reads', provider: null },
+  { name: 'uncached', short: 'input not cached', provider: null },
+  { name: 'output', short: 'output', provider: null },
+  { name: 'notSplit', short: 'not split', provider: null },
+];
+
+// The USD of `tokens` at `rate` AI credits per million tokens.
+const usdOf = (tokens: number, rate: number) => ((tokens * rate) / 1_000_000) * CREDIT_USD;
+
+// The cost of the daily line `line` by cost part, in the order of COST_PARTS, an estimate: the
+// stored cost of its cold starts' writes, then its other cache writes (those its cold starts did
+// not write again), cache reads, input not cached and output at its model's base rates of the
+// Copilot price table, scaled by one factor so that the parts add up to its cost. Its whole cost
+// is `not split` when the table does not price its model, puts its other parts at 0, or its cost
+// is under its cold starts'; null, no part, when a model call of it logged no cost.
+function costPartsOf(line: DailyLine): number[] | null {
+  const { figures } = line;
+  if (figures.costNa > 0) return null;
+  const notSplit = [0, 0, 0, 0, 0, figures.cost];
+  const rates = lineRates(line.model);
+  if (!rates) return notSplit;
+  const cold = sumOf([line], ...MISS_CAUSES.map((cause) => `coldCost${cap(cause)}`));
+  const coldTokens = sumOf([line], ...MISS_CAUSES.map((cause) => `coldTokens${cap(cause)}`));
+  const others = [
+    usdOf(figures.write - coldTokens, rates.cacheWrite),
+    usdOf(figures.read, rates.cachedInput),
+    usdOf(figures.uncached, rates.input),
+    usdOf(figures.output, rates.output),
+  ];
+  const estimate = others.reduce((sum, usd) => sum + usd, 0);
+  const rest = figures.cost - cold;
+  if (estimate === 0 || rest < 0) return notSplit;
+  return [cold, ...others.map((usd) => (usd * rest) / estimate), 0];
+}
+
+// The cost over time of `lines` by cost part (costPartsOf), as a chart stacks it: `points` are the
+// keys of the days or months, and `bucketOf` gives a line its key; a point's total is its cost.
+function partsStack(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string): SpendChart {
+  const buckets = new Map(points.map((key) => [key, { total: 0 as Num, values: COST_PARTS.map(() => 0) }]));
+  for (const line of lines) {
+    const bucket = buckets.get(bucketOf(line));
+    if (!bucket) continue;
+    bucket.total = addCost(bucket.total, line.figures);
+    costPartsOf(line)?.forEach((usd, i) => (bucket.values[i] += usd));
+  }
+  return { series: COST_PARTS, points: points.map((key) => ({ key, ...buckets.get(key)! })) };
+}
 
 // The name of a repo for a row: the last two parts of its origin's path (`pub/level5` of
 // `https://host/pub/level5.git` and of `git@host:pub/level5.git`), else the last part of its
@@ -114,7 +167,8 @@ function stackOf(lines: DailyLine[], points: string[], bucketOf: (line: DailyLin
 
 // The Spend tab of `range` as of the epoch ms `now`: the cost, tokens and model calls of every
 // daily line of its days, the cost n/a when a model call logged none, and its cost by each day or
-// month of the range stacked by its five costliest models, none for Day; its cost by repo, model
+// month of the range stacked by its five costliest models and by cost part (partsStack), none for
+// Day; its cost by repo, model
 // and harness (named as a card names it, with short names and shares), its costliest sessions
 // (`places` names their hosts and the Live cards of those a card shows; none without `places`),
 // the side calls' cost and share of the cost, the Copilot calls' share of the cost, and how the
@@ -135,6 +189,7 @@ export function spendView(store: Store, range: Range, now: number, places: Place
     cost = addCost(cost, figures);
   }
   const byModel = costBy(lines, (line) => line.model, modelParts);
+  const bucketOf = (line: DailyLine) => (by === 'month' ? line.day.slice(0, 7) : line.day);
   const previous = before.reduce<{ cost: Num; tokens: number; calls: number }>(
     (sum, { figures }) => ({ cost: addCost(sum.cost, figures), tokens: sum.tokens + figures.tokens, calls: sum.calls + figures.calls }),
     { cost: 0, tokens: 0, calls: 0 },
@@ -145,7 +200,8 @@ export function spendView(store: Store, range: Range, now: number, places: Place
     cost,
     tokens,
     calls,
-    chart: by === null ? null : stackOf(lines, points, (line) => (by === 'month' ? line.day.slice(0, 7) : line.day), byModel),
+    chart: by === null ? null : stackOf(lines, points, bucketOf, byModel),
+    parts: by === null ? null : partsStack(lines, points, bucketOf),
     byRepo: costBy(lines, (line) => line.repo, (repo) => ({ short: shortRepo(repo), provider: null })),
     byModel,
     byHarness: costBy(lines, (line) => HARNESS_NAMES[line.harness] ?? line.harness),

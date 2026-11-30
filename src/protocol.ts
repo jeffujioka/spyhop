@@ -200,7 +200,10 @@ export type CostlySession = { id: string; title: string; repo: string; repoShort
 
 // The Spend tab of a range (src/history/views.ts), over every session the history store holds,
 // sub-agents included: its cost (n/a when a model call of it logged none), tokens and model calls,
-// and its cost by day or month, null for Day; its cost by repo, by model (with its provider where
+// and its cost by day or month, null for Day; `parts`: its cost by day or month by cost part, an
+// estimate (its series the parts in their order: cold-start rewrites, other cache writes, cache
+// reads, input not cached, output and `not split`; a point's total its cost, n/a likewise, and a
+// line whose model call logged no cost in no part), null for Day; its cost by repo, by model (with its provider where
 // the harness logs one) and by harness, each costliest first, a cost n/a last; `costliest`: the
 // COSTLIEST costliest sessions that logged a model call in the range, costliest first, a cost n/a
 // last; the cost of omp's
@@ -218,6 +221,7 @@ export type SpendView = {
   tokens: Num;
   calls: Num;
   chart: SpendChart | null;
+  parts: SpendChart | null;
   byRepo: SpendRow[];
   byModel: SpendRow[];
   byHarness: SpendRow[];
