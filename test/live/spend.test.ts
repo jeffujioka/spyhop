@@ -360,6 +360,8 @@ test('A donut per model of the picked repo by cost part', async () => {
   // each split by cost part, in the parts' colours; the model the table does not price is not split
   assert.deepEqual(slicesOf(models[0], 'model'), [['cacheReads', 'k-read'], ['output', 'k-output']]);
   assert.deepEqual(slicesOf(models[2], 'model'), [['notSplit', 'k-not-split']]);
+  // each title is followed by the model's cost and its share of the repo's cost
+  assert.deepEqual(models.map((model) => text(parts(model, 'data-part', 'model-cost')[0])), ['$80.00 · 53%', '$30.00 · 20%', '$20.00 · 13%', '$10.00 · 7%', '$10.00 · 7%']);
   assert.deepEqual(text(parts(breakdownOf(html), 'class', 'row key muted')[0]), 'By cost part (estimate): cache reads output not split');
 });
 

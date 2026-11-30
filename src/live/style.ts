@@ -197,6 +197,8 @@ svg.donut circle { fill: none; stroke: var(--k); stroke-width: 6; }
 .donuts { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 [data-part="model"] { display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: 7em; font-size: 10.5px; text-align: center; }
 [data-part="model"] svg.donut { width: 44px; height: 44px; }
+[data-part="model-title"] { flex: 1; }
+[data-part="model-cost"] { overflow-wrap: normal; }
 [data-part="model"] svg.donut circle { stroke-width: 7; }
 /* Cache's and Health's picked repo: a column per miss cause or failure type, its count over a
    track it fills from the bottom as its count is of the most, in the repo's colour, and the

@@ -313,7 +313,8 @@ Then:
   <cost> · <cost per call> per call · <tokens> tokens of context per call · by model:`, the
   context being the prompt tokens read from the cache, written to it and sent not cached, then
   a donut per model of it, its four costliest and `others`, each titled by its id without the
-  provider and split by cost part, with a key of the parts. A pinned day with no cost reads
+  provider, followed by its cost and its share of the repo's cost (`n/a` with no share when
+  either is n/a), and split by cost part, with a key of the parts. A pinned day with no cost reads
   `Nothing on this day`. Day has no chart. An empty range draws the tiles and says `Nothing in
   this range yet`.
 - **By repo, By model, By harness**: the range's cost by each as ranked bars, costliest first,

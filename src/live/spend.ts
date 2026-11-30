@@ -119,8 +119,9 @@ function tiles(range: Range, spend: SpendView) {
 // The breakdown of the pinned day or month `day` (a `unit`) of a chart whose repo series are
 // `series` and whose cost parts are `parts`' series: its donut by repo (repoDonut), `picked` the
 // repo picked; then the picked repo's line, its cost, cost per call and context tokens per call,
-// and a donut per model of it by cost part, each under the model's title, with the key of the
-// parts those donuts have. `Nothing on this day` (or month) when no repo cost anything.
+// and a donut per model of it by cost part, each under the model's title and its cost and share
+// of the repo's cost, with the key of the parts those donuts have. `Nothing on this day` (or
+// month) when no repo cost anything.
 function breakdown({ repos }: SpendDay, unit: string, series: RepoChart['series'], parts: SpendChart['series'], picked: string | null) {
   if (repos.length === 0) return `<p data-part="nothing" class="muted">Nothing on this ${unit}</p>`;
   const ring = repoDonut(
@@ -135,9 +136,11 @@ function breakdown({ repos }: SpendDay, unit: string, series: RepoChart['series'
   const line =
     `<div data-part="picked-line" title="${esc(repo.name)}">${esc(repo.short)} · ${figure(formatCost(repo.cost))} · ${figure(formatCost(repo.perCall))} per call · ` +
     `${figure(orNa(repo.contextPerCall, formatCompact))} tokens of context per call · by model:</div>`;
-  const models = repo.models.map(({ name, short, parts: costs }) => {
+  const models = repo.models.map(({ name, short, cost, parts: costs }) => {
     const slices = parts.map(({ name: part }, k) => ({ name: part, value: costs[k], kind: PART_KINDS[part] }));
-    return `<div data-part="model" title="${esc(name)}"><div data-part="model-title" class="muted">${esc(short)}</div>${donut('model', `${short} by cost part`, slices)}</div>`;
+    const share = cost === NA || repo.cost === NA || repo.cost === 0 ? NA : cost / repo.cost;
+    const amount = share === NA ? figure(formatCost(cost)) : `${figure(formatCost(cost))} · ${figure(formatPercent(share))}`;
+    return `<div data-part="model" title="${esc(name)}"><div data-part="model-title" class="muted">${esc(short)}</div><div data-part="model-cost">${amount}</div>${donut('model', `${short} by cost part`, slices)}</div>`;
   });
   const used = parts.filter((_, k) => repo.models.some(({ parts: costs }) => costs[k] > 0));
   const key = `<div class="row key muted"><span>By cost part (estimate):</span>${used.map(({ name, short }) => `<span><i class="${PART_KINDS[name]}"></i>${esc(short)}</span>`).join('')}</div>`;
