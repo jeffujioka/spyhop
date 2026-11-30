@@ -198,16 +198,22 @@ svg.donut circle { fill: none; stroke: var(--k); stroke-width: 6; }
    Figures break nowhere and a title breaks only between its words, so the table is as wide as
    they need; where the panel is narrower it scrolls sideways, its rows kept whole. */
 [data-part="model-scroll"] { overflow-x: auto; }
-[data-part="model-table"] { width: 100%; border-collapse: collapse; font-size: 10.5px; }
-[data-part="model-table"] th { padding: 2px 4px; font-weight: 500; text-align: right; color: var(--orca-muted-foreground); }
+[data-part="model-table"] { width: 100%; border-collapse: collapse; font-size: 10px; }
+[data-part="model-table"] th { padding: 2px 2px; font-size: 9.5px; line-height: 1.2; font-weight: 500; overflow-wrap: break-word; text-align: right; color: var(--orca-muted-foreground); }
 [data-part="model-table"] th[scope="row"] { text-align: left; overflow-wrap: break-word; }
 [data-part="model-table"] thead th i { display: inline-block; width: 8px; height: 8px; margin-right: 3px; border-radius: 2px; background: var(--k); }
 [data-part="model-table"] tbody tr { border-top: 1px solid var(--orca-border); }
-[data-part="model-table"] td { padding: 4px; text-align: right; vertical-align: top; }
+[data-part="model-table"] td { padding: 3px 2px; text-align: right; vertical-align: top; }
 [data-part="model-table"] td .num { display: block; overflow-wrap: normal; }
 [data-part="model-table"] td .strong { font-weight: 650; }
 [data-part="model-table"] td .meter { height: 3px; margin-top: 2px; }
 [data-part="model-table"] td .meter > i { background: var(--k); }
+@media (max-width: 24.9em) {
+  .readout > [data-part="breakdown"] { padding-inline: 5px; }
+  [data-part="model-table"] { font-size: 9px; }
+  [data-part="model-table"] th { font-size: 9px; }
+  [data-part="model-table"] td .num { letter-spacing: -0.03em; }
+}
 [data-part="parts-note"] { margin: 2px 0 0; font-size: 10.5px; }
 /* Cache's and Health's picked repo: a column per miss cause or failure type, its count over a
    track it fills from the bottom as its count is of the most, in the repo's colour, and the
