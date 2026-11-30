@@ -187,12 +187,16 @@ export type SpendRow = { name: string; short: string; provider: string | null; c
 // it, and the provider of a model, null for any other series; `others` sums the rest.
 export type StackSeries = { name: string; short: string; provider: string | null };
 
-// A range tab's stacked chart over time: its `series` (for the Spend tab's `chart`, the five
-// costliest repos of the range that cost anything, costliest first, then `others` when another
-// repo cost anything), and a point per day or month: its `key`, its `total` (for a cost, n/a
-// when a call of it logged none) and the value of each series in it, in the order of `series`
-// (n/a likewise).
+// A range tab's stacked chart over time: its `series`, and a point per day or month: its `key`,
+// its `total` (for a cost, n/a when a call of it logged none) and the value of each series in it,
+// in the order of `series` (n/a likewise).
 export type SpendChart = { series: StackSeries[]; points: { key: string; total: Num; values: Num[] }[] };
+
+// A range tab's chart stacked by repo, a SpendChart whose series are the range's named repos, its
+// five costliest that cost anything, costliest first, that have any of the chart's figure in the
+// range, then `others` when another repo has any. Each series' `place` is its repo's place among
+// the named repos, 0 to 4, which gives it its colour on every tab; null for `others`.
+export type RepoChart = { series: (StackSeries & { place: number | null })[]; points: SpendChart['points'] };
 
 // A row of the Spend tab's costliest sessions: the session's id (`<host>\0<harness>\0<main file or
 // opencode root id>`), title, repo (and its short name), harness, the Orca host's name and whole cost, with its
@@ -213,10 +217,23 @@ export type SpendSlice = { name: string; short: string; cost: Num };
 // in the order of SpendView `parts`' series; a line whose model call logged no cost in no part).
 export type SpendRepo = SpendSlice & { perCall: Num; contextPerCall: Num; models: (SpendSlice & { parts: number[] })[] };
 
-// The breakdown by repo of a day or month of the Spend tab's chart, by its key: its five
-// costliest repos that cost anything, costliest first, a cost n/a last, then `others` when
-// another cost anything; no repo when none did.
-export type SpendDay = { key: string; repos: SpendRepo[] };
+// The breakdown by repo of a day or month of a range tab's chart, by its key: its repos, each a
+// `Repo` of the tab, named as its key's donut names them; no repo when the day has none.
+export type RepoDay<Repo> = { key: string; repos: Repo[] };
+
+// The breakdown of a day or month of the Spend tab: its five costliest repos that cost anything,
+// costliest first, a cost n/a last, then `others` when another cost anything.
+export type SpendDay = RepoDay<SpendRepo>;
+
+// A repo of the breakdown of a day or month of the Cache tab (CacheView `days`), by its full
+// `name` and its `short` name (`others` sums the rest): its cold starts, its hit rate (n/a without
+// a token read, written or sent) and its cold starts of each miss cause it had, in the order of
+// the causes.
+export type CacheRepo = { name: string; short: string; cold: number; hitRate: Num; causes: { cause: string; cold: number }[] };
+
+// The breakdown of a day or month of the Cache tab: its five costliest repos that had a cold
+// start, most cold starts first, then `others` when another had one.
+export type CacheDay = RepoDay<CacheRepo>;
 
 // The Spend tab of a range (src/history/views.ts), over every session the history store holds,
 // sub-agents included: its cost (n/a when a model call of it logged none), tokens and model calls,
@@ -240,7 +257,7 @@ export type SpendView = {
   cost: Num;
   tokens: Num;
   calls: Num;
-  chart: SpendChart | null;
+  chart: RepoChart | null;
   parts: SpendChart | null;
   days: SpendDay[] | null;
   byRepo: SpendRow[];
@@ -268,8 +285,9 @@ export type SpendView = {
 // not cached, which the hit rate is the first of; each cause's `share` of the cold starts (n/a
 // without any); `cold`, the cold starts of every cause: their count, the tokens they wrote again
 // and their cost (n/a when a cause's is, null when no cold start has one); `stack`, the cold
-// starts by day or month stacked by cause (only the causes that have any, null for Day), each
-// point's values counting those of its series; each time away's `coldShare` of its returns;
+// starts by day or month stacked by repo (null for Day), each point's values counting those of
+// its series; `days`, the breakdown by repo of each point of `stack`, in its order (null for
+// Day); each time away's `coldShare` of its returns;
 // `previous`, the hit rate of the previous period of the same length (n/a without a call), and
 // `deltas`, the change against it: of the hit rate in points of 1 (not as a share of it), of the
 // cold starts, the tokens they wrote again and their cost as a share of the previous period's,
@@ -283,7 +301,8 @@ export type CacheView = {
   compactions: { idle: Num; full: Num; manual: Num; inferred: Num };
   parts: { read: Num; write: Num; uncached: Num };
   cold: { count: Num; tokens: Num; cost: Num | null };
-  stack: SpendChart | null;
+  stack: RepoChart | null;
+  days: CacheDay[] | null;
   previous: { hitRate: Num };
   deltas: { hitRate: Num; cold: Num; tokens: Num; cost: Num };
 };

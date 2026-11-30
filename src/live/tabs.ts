@@ -32,7 +32,7 @@ export function tabBar(tab: 'live' | RangeTab, range: Range | null): string {
 // tab, with the day or month `pinned` pinned on its chart when given, and the repo `picked` picked
 // in its breakdown (the first when none is).
 export const tabBody = (answer: RangeAnswer, pinned: string | null = null, picked: string | null = null): string =>
-  answer.tab === 'spend' ? spendTab(answer, pinned, picked) : answer.tab === 'cache' ? cacheTab(answer, pinned) : healthTab(answer, pinned);
+  answer.tab === 'spend' ? spendTab(answer, pinned, picked) : answer.tab === 'cache' ? cacheTab(answer, pinned, picked) : healthTab(answer, pinned);
 
 // Whether the chart of the range tab `answer` is of has the day or month `key` among its points.
 export function chartHolds({ spend, cache, health }: RangeAnswer, key: string): boolean {

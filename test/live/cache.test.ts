@@ -6,6 +6,12 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { LINE_FIGURES } from '../../src/core/insights.js';
+import { HISTORY_VERSION, openStore } from '../../src/history/store.ts';
+import { cacheView } from '../../src/history/views.ts';
+import { cacheTab } from '../../src/live/cache.ts';
+import type { RangeAnswer } from '../../src/protocol.ts';
+import { tempHome } from '../helpers/files.ts';
 import { rangeOf } from '../helpers/history.ts';
 import { opencodeSession } from '../helpers/agent-cards.ts';
 import { claudeSession, type Compaction, type OmpCall, ompCompactsAt, ompSession, ompWindow } from '../helpers/live.ts';
@@ -242,22 +248,33 @@ test('Tiles: the hit rate with its change in points and its parts, the cold star
   assert.equal(attr(parts(html, 'data-figure', 'coldTokens')[0], 'title'), '3,000');
 });
 
-test('Cold starts over time stack by cause and total the cold starts', async () => {
+test('Cold starts by cause stays beside the chart by repo', async () => {
+  // cold starts after the cache expired on 26 and 27 November, and one after a switch of model
   const html = await cacheOf([
     cold('10:00', { cttl: '5m' }),
     cold('10:20', { cttl: '5m' }),
-    cold('10:40', { cttl: '5m' }),
+    cold('10:22', { model: 'model-b' }),
     cold('10:00', { cttl: '5m', at: at('10:00', '2026-11-26') }),
   ]);
 
+  // the list has a row of each cause, in its colour
+  const rows = parts(parts(html, 'data-list', 'cold')[0], 'data-name');
+  const kinds = Object.fromEntries(rows.map((row) => [attr(row, 'data-name'), attr(row, 'class')!.split(' ').find((one) => one.startsWith('k-'))]));
+  assert.equal(kinds['Back after the cache expired'], 'k-s1');
+  assert.equal(kinds['Model switched'], 'k-s2');
+  assert.match(figure(html, 'cold-expired'), /^[1-9]/);
+  assert.match(figure(html, 'cold-model'), /^1 · /);
+  // the chart stacks the cold starts by the one repo, the folder `api`, and none by a cause
   const [chart] = parts(html, 'data-chart', 'range-cache');
+  const layers = parts(chart, 'data-layer').map((layer) => attr(layer, 'data-layer')!);
+  assert.equal(layers.length, 1);
+  assert.match(layers[0], /\/api$/);
   const totals = parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'cold').map((point) => Number(attr(point, 'data-v')));
   assert.equal(totals.length, 7);
   assert.equal(
     totals.reduce((sum, v) => sum + v, 0),
     Number(figure(html, 'coldStarts')),
   );
-  assert.deepEqual(parts(chart, 'data-layer').map((layer) => attr(layer, 'data-layer')), ['expired']);
 });
 
 test('Time away draws a paired bar per band whose cold part is the cold share', async () => {
@@ -291,4 +308,76 @@ test('A hint is a card in its cause colour; with no cost it says no saving', asy
   const [hint] = parts(html, 'data-part', 'hint');
   assert.match(attr(hint, 'class')!, /\bk-s1\b/);
   assert.match(hint, /<svg/);
+});
+
+// The Cache tab, with the day `pinned` pinned and the repo `picked` picked, of a Week over a
+// history store written to directly, as the store's own tests do: a daily line of each repo of
+// `days`' days with its figures.
+async function pinnedOf(days: Record<string, Record<string, Record<string, number>>>, pinned: string, picked: string | null = null) {
+  const store = await openStore(tempHome());
+  try {
+    Object.entries(days).forEach(([day, repos]) =>
+      Object.entries(repos).forEach(([repo, figures], i) => {
+        const file = { host: 'local', harness: 'omp', path: `/${day}-${i}.jsonl`, pos: 1, size: 1, mtimeMs: 1, version: HISTORY_VERSION, state: null };
+        const all = { ...Object.fromEntries(LINE_FIGURES.map((name: string) => [name, 0])), ...figures };
+        store.saveRead(file, { session: `${day}-${i}`, repo, lines: [{ day, model: 'm', figures: all }], restarted: false });
+      }),
+    );
+    const answer: RangeAnswer = { request: 1, tab: 'cache', range: 'week', spend: null, cache: cacheView(store, 'week', CLOCK), health: null, notRead: [], progress: null };
+    return cacheTab(answer, pinned, picked);
+  } finally {
+    store.close();
+  }
+}
+
+// The breakdown of the day pinned on the Cache tab `html`, under its readout.
+const breakdownOf = (html: string) => parts(html, 'data-part', 'breakdown')[0];
+
+test("Pinned day's cold starts by repo and the picked repo's causes", async () => {
+  const level5 = 'https://host/pub/level5.git';
+  const html = await pinnedOf(
+    {
+      '2026-11-27': {
+        // a hit rate of 96%
+        [level5]: { calls: 100, cost: 50, read: 96_000, write: 3_000, uncached: 1_000, coldExpired: 12, coldModel: 10, coldOther: 7, coldThinking: 1 },
+        'https://host/jeffujioka.git': { calls: 50, cost: 20, read: 10_000, write: 1_000, coldExpired: 18 },
+      },
+    },
+    '2026-11-27',
+  );
+
+  const breakdown = breakdownOf(html);
+  const legend = parts(parts(breakdown, 'data-part', 'legend')[0], 'data-name');
+  assert.deepEqual(legend.map(text), ['pub/level5 30', 'jeffujioka 18']);
+  assert.deepEqual(legend.map((entry) => attr(entry, 'aria-pressed')), ['true', 'false']);
+  // each repo in its colour of the chart
+  const layer = parts(parts(html, 'data-chart', 'range-cache')[0], 'data-layer', level5)[0];
+  const slices = parts(parts(breakdown, 'data-chart', 'donut-repo')[0], 'data-slice').map((slice) => [attr(slice, 'data-slice'), attr(slice, 'class')]);
+  assert.deepEqual(slices[0], [level5, attr(layer, 'class')]);
+  assert.equal(text(parts(breakdown, 'data-part', 'picked-line')[0]), 'Cold starts of pub/level5 by cause · its hit rate 96%');
+  // a column per cause it had, most first, in its colour
+  const columns = parts(breakdown, 'data-part', 'cause');
+  assert.deepEqual(
+    columns.map((column) => [figure(column, 'cause-cold'), text(parts(column, 'data-part', 'cause-name')[0])]),
+    [
+      ['12', 'Back after the cache expired'],
+      ['10', 'Model switched'],
+      ['7', 'Other'],
+      ['1', 'Thinking level changed'],
+    ],
+  );
+  for (const column of columns) assert.equal(attr(parts(column, 'data-part', 'cause-bar')[0], 'class'), attr(layer, 'class'));
+});
+
+test('A pinned day without a cold start draws no donut', async () => {
+  const html = await pinnedOf(
+    {
+      '2026-11-27': { 'https://host/pub/level5.git': { calls: 10, cost: 5, write: 1_000, coldExpired: 1 } },
+      '2026-11-28': { 'https://host/pub/level5.git': { calls: 10, cost: 5, read: 9_000, write: 1_000 } },
+    },
+    '2026-11-28',
+  );
+
+  assert.equal(text(breakdownOf(html)), 'No cold starts on this day');
+  assert.deepEqual(parts(html, 'data-chart').map((chart) => attr(chart, 'data-chart')), ['range-cache']);
 });

@@ -1,6 +1,6 @@
 // The data engineering of the Cache tab's view (src/history/views.ts) that the page only draws:
 // the previous period and the changes against it, the cold starts' totals and shares, the cold
-// starts by day or month stacked by cause, the parts of the hit rate, and the share of returns
+// starts by day or month stacked by repo, the parts of the hit rate, and the share of returns
 // that found the cache cold. Over the real store in a temporary home, written to directly as the
 // store's own tests do.
 import assert from 'node:assert/strict';
@@ -21,14 +21,15 @@ const NOW = new Date(2026, 10, 28, 15).getTime();
 
 const figuresOf = (some: Record<string, number>) => ({ ...Object.fromEntries(LINE_FIGURES.map((name) => [name, 0])), ...some });
 
-// A day's line: the figures `figures` of `day`, each line a read of its own.
-type Day = { day: string; figures: Record<string, number>; harness?: string };
+// A day's line: the figures `figures` of `day` in `repo` (`/work/api` unless given), each line a
+// read of its own.
+type Day = { day: string; figures: Record<string, number>; harness?: string; repo?: string };
 
 async function storeWith(days: Day[]) {
   store = await openStore(tempHome());
-  days.forEach(({ day, figures, harness = 'omp' }, i) => {
+  days.forEach(({ day, figures, harness = 'omp', repo = '/work/api' }, i) => {
     const file = { host: 'local', harness, path: `/${i}.jsonl`, pos: 1, size: 1, mtimeMs: 1, version: HISTORY_VERSION, state: null };
-    store!.saveRead(file, { session: `s${i}`, repo: '/work/api', lines: [{ day, model: 'm', figures: figuresOf({ calls: 1, ...figures }) }], restarted: false });
+    store!.saveRead(file, { session: `s${i}`, repo, lines: [{ day, model: 'm', figures: figuresOf({ calls: 1, ...figures }) }], restarted: false });
   });
   return store;
 }
@@ -114,22 +115,29 @@ describe('the cold starts', () => {
     assert.ok(Math.abs((some.cold.cost as number) - 0.2) < 1e-9);
   });
 
-  test('the cold starts by day stacked by cause total the figures, those of a cause with none left out', async () => {
+  test('the cold starts by day stacked by the costliest repos that had one, each at its place among them, and others', async () => {
+    // seven repos, /r1 the costliest; /r1, /r3 and /r7, the cheapest, have cold starts
+    const costs = [7, 6, 5, 4, 3, 2, 1].map((cost, i): Day => ({ day: '2026-11-25', repo: `/r${i + 1}`, figures: { cost } }));
     const view = cacheView(
       await storeWith([
-        { day: '2026-11-26', figures: colds('expired', 2) },
-        { day: '2026-11-27', figures: { ...colds('expired', 1), ...colds('compaction', 3) } },
-        { day: '2026-11-27', figures: colds('expired', 1) },
+        ...costs,
+        { day: '2026-11-26', repo: '/r1', figures: colds('expired', 2) },
+        { day: '2026-11-27', repo: '/r3', figures: { ...colds('expired', 1), ...colds('compaction', 3) } },
+        { day: '2026-11-27', repo: '/r7', figures: colds('model', 1) },
       ]),
       'week',
       NOW,
     );
 
     const stack = view.stack!;
-    assert.deepEqual(stack.series.map(({ name }) => name), ['expired', 'compaction']);
+    assert.deepEqual(stack.series, [
+      { name: '/r1', short: 'r1', provider: null, place: 0 },
+      { name: '/r3', short: 'r3', provider: null, place: 2 },
+      { name: 'others', short: 'others', provider: null, place: null },
+    ]);
     assert.equal(stack.points.length, 7);
-    assert.deepEqual(stack.points.find(({ key }) => key === '2026-11-27'), { key: '2026-11-27', total: 5, values: [2, 3] });
-    assert.deepEqual(stack.points.find(({ key }) => key === '2026-11-28'), { key: '2026-11-28', total: 0, values: [0, 0] });
+    assert.deepEqual(stack.points.find(({ key }) => key === '2026-11-27'), { key: '2026-11-27', total: 5, values: [0, 4, 1] });
+    assert.deepEqual(stack.points.find(({ key }) => key === '2026-11-28'), { key: '2026-11-28', total: 0, values: [0, 0, 0] });
     assert.equal(
       stack.points.reduce((sum, { total }) => sum + (total as number), 0),
       view.cold.count,
@@ -150,6 +158,30 @@ describe('the cold starts', () => {
     store!.close();
 
     assert.deepEqual(cacheView(await storeWith([]), 'week', NOW).stack!.series, []);
+  });
+});
+
+describe('the breakdown of each day', () => {
+  test("A heavy Cache month stays under Orca's limit", async () => {
+    const LIMIT = 1_048_576;
+    store = await openStore(tempHome());
+    // the 30 days of the Month that ends on 28 November, each with 40 repos with cold starts of every miss cause
+    const days = Array.from({ length: 30 }, (_, i) => {
+      const at = new Date(2026, 9, 30 + i);
+      return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+    });
+    const every = ['expired', 'model', 'thinking', 'compaction', 'other'].reduce((sum, cause, k) => ({ ...sum, ...colds(cause, k + 1) }), {});
+    for (let r = 0; r < 40; r++) {
+      const file = { host: 'local', harness: 'omp', path: `/${r}.jsonl`, pos: 1, size: 1, mtimeMs: 1, version: HISTORY_VERSION, state: null };
+      const lines = days.map((day) => ({ day, model: 'm', figures: figuresOf({ calls: 3, cost: 1 + r, read: 20_000, write: 5_000, uncached: 4_000, ...every }) }));
+      store.saveRead(file, { session: `s${r}`, repo: `https://git.example.com/a-team-of-${r}/a-service-with-a-long-name-${r}.git`, lines, restarted: false });
+    }
+
+    const view = cacheView(store, 'month', NOW);
+
+    assert.equal(view.days!.length, 30);
+    for (const { repos } of view.days!) assert.deepEqual(repos.map(({ name }) => name).slice(5), ['others']);
+    assert.ok(Buffer.byteLength(JSON.stringify(view)) < LIMIT, String(Buffer.byteLength(JSON.stringify(view))));
   });
 });
 

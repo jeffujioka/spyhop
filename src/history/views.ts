@@ -5,7 +5,7 @@ import { CREDIT_USD, lineRates } from '../core/copilot-prices.js';
 import { rangeDays } from '../core/days.js';
 import { AWAY_BANDS, cap, MISS_CAUSES } from '../core/insights.js';
 import { FAILURE_TYPES, replyQuantile } from '../core/reply-times.js';
-import type { CacheView, CostlySession, HealthView, Num, Range, RangePoint, SpendChart, SpendRepo, SpendRow, SpendView } from '../protocol.ts';
+import type { CacheRepo, CacheView, CostlySession, HealthView, Num, Range, RangePoint, RepoChart, SpendChart, SpendRepo, SpendRow, SpendView } from '../protocol.ts';
 import type { DailyLine, Store } from './store.ts';
 
 // How many of the costliest sessions the Spend tab lists.
@@ -151,23 +151,36 @@ const readableCost = (lines: DailyLine[]) => lines.reduce((sum, { figures }) => 
 // The most repos the stacked chart names, the rest being summed as `others`.
 const STACKED = 5;
 
-// The cost over time of `lines` stacked by repo: see SpendChart. `points` are the keys of the
-// days or months, `bucketOf` gives a line its key, and `repos` are the range's repos, costliest
-// first: the STACKED costliest that cost anything (n/a too) are named, by their short names, and
-// `others` sums the rest when one of them cost anything.
-function stackOf(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string, repos: SpendRow[]): SpendChart {
+// The range's repos of `lines`, costliest first, by their short names: the ranking that names the
+// repos of every range tab's chart.
+const reposOf = (lines: DailyLine[]) => costBy(lines, (line) => line.repo, (repo) => ({ short: shortRepo(repo), provider: null }));
+
+// A figure of `lines` over time stacked by repo: see RepoChart. `points` are the keys of the days
+// or months, `bucketOf` gives a line its key, `repos` are the range's repos, costliest first
+// (reposOf), and `add` adds a line's figure to a sum. The named repos are the STACKED costliest
+// that cost anything (n/a too), each at its place among them; a series is a named repo whose
+// figure in the range is not 0, by its short name, then `others`, which sums the rest when one of
+// them has any.
+function stackOf(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string, repos: SpendRow[], add: (sum: Num, line: DailyLine) => Num): RepoChart {
   const named = repos.slice(0, STACKED).filter(({ cost }) => cost !== 0);
-  const others = repos.slice(STACKED).some(({ cost }) => cost !== 0);
-  const series = [...named.map(({ name, short, provider }) => ({ name, short, provider })), ...(others ? [{ name: 'others', short: 'others', provider: null }] : [])];
-  const slot = new Map(named.map(({ name }, i) => [name, i]));
+  const place = new Map(named.map(({ name }, i) => [name, i]));
+  const sums = new Map<string, Num>();
+  for (const line of lines) sums.set(line.repo, add(sums.get(line.repo) ?? 0, line));
+  const shown = named.filter(({ name }) => (sums.get(name) ?? 0) !== 0);
+  const others = [...sums].some(([repo, sum]) => !place.has(repo) && sum !== 0);
+  const series = [
+    ...shown.map(({ name, short, provider }) => ({ name, short, provider, place: place.get(name)! })),
+    ...(others ? [{ name: 'others', short: 'others', provider: null, place: null }] : []),
+  ];
+  const slot = new Map(shown.map(({ name }, i) => [name, i]));
   const buckets = new Map<string, { total: Num; values: Num[] }>(points.map((key) => [key, { total: 0, values: series.map(() => 0 as Num) }]));
   for (const line of lines) {
     const bucket = buckets.get(bucketOf(line));
     if (!bucket) continue;
-    bucket.total = addCost(bucket.total, line.figures);
-    // a line of a repo neither named nor in `others` cost nothing
+    bucket.total = add(bucket.total, line);
+    // a line of a repo neither shown nor in `others` has none of the figure
     const i = slot.get(line.repo) ?? (others ? series.length - 1 : -1);
-    if (i >= 0) bucket.values[i] = addCost(bucket.values[i], line.figures);
+    if (i >= 0) bucket.values[i] = add(bucket.values[i], line);
   }
   return { series, points: points.map((key) => ({ key, ...buckets.get(key)! })) };
 }
@@ -179,12 +192,17 @@ const DAY_MODELS = 4;
 const costOf = (lines: DailyLine[]) => lines.reduce<Num>((sum, { figures }) => addCost(sum, figures), 0);
 
 // The daily lines `lines` grouped by the key `keyOf` gives each, ranked as costBy ranks them: the
-// `named` costliest that cost anything a group each, by its key, then the rest that cost anything
-// as one group `others`.
-function costliestGroups(lines: DailyLine[], keyOf: (line: DailyLine) => string, named: number) {
-  const rows = costBy(lines, keyOf).filter(({ cost }) => cost !== 0);
-  const groups = new Map<string, DailyLine[]>(rows.map(({ name }) => [name, []]));
-  for (const line of lines) groups.get(keyOf(line))?.push(line);
+// `named` costliest groups that `has` holds for (by default, those that cost anything) a group
+// each, by its key, then the rest it holds for as one group `others`.
+function costliestGroups(lines: DailyLine[], keyOf: (line: DailyLine) => string, named: number, has: (group: DailyLine[]) => boolean = (group) => costOf(group) !== 0) {
+  const groups = new Map<string, DailyLine[]>();
+  for (const line of lines) {
+    const key = keyOf(line);
+    const group = groups.get(key);
+    if (group) group.push(line);
+    else groups.set(key, [line]);
+  }
+  const rows = costBy(lines, keyOf).filter(({ name }) => has(groups.get(name)!));
   const rest = rows.slice(named);
   return [
     ...rows.slice(0, named).map(({ name }) => ({ name, lines: groups.get(name)! })),
@@ -236,7 +254,7 @@ export function spendView(store: Store, range: Range, now: number, places: Place
     copilot += figures.copilotCost;
     cost = addCost(cost, figures);
   }
-  const byRepo = costBy(lines, (line) => line.repo, (repo) => ({ short: shortRepo(repo), provider: null }));
+  const byRepo = reposOf(lines);
   const bucketOf = (line: DailyLine) => (by === 'month' ? line.day.slice(0, 7) : line.day);
   const buckets = new Map<string, DailyLine[]>(points.map((key) => [key, []]));
   for (const line of lines) buckets.get(bucketOf(line))?.push(line);
@@ -250,7 +268,7 @@ export function spendView(store: Store, range: Range, now: number, places: Place
     cost,
     tokens,
     calls,
-    chart: by === null ? null : stackOf(lines, points, bucketOf, byRepo),
+    chart: by === null ? null : stackOf(lines, points, bucketOf, byRepo, (sum, line) => addCost(sum, line.figures)),
     parts: by === null ? null : partsStack(lines, points, bucketOf),
     days: by === null ? null : points.map((key) => ({ key, repos: breakdownOf(buckets.get(key)!) })),
     byRepo,
@@ -312,20 +330,27 @@ function coldOf(lines: DailyLine[]) {
   return { causes, count: causes.reduce((sum, { cold }) => sum + cold, 0), tokens: causes.reduce((sum, { tokens }) => sum + tokens, 0), cost };
 }
 
-// The cold starts of `lines` by the key `bucketOf` gives each, stacked by the causes `named`: see
-// CacheView `stack`.
-function coldStack(lines: DailyLine[], points: string[], bucketOf: (line: DailyLine) => string): SpendChart {
-  const named = MISS_CAUSES.filter((cause: string) => sumOf(lines, `cold${cap(cause)}`) > 0);
-  const series = named.map((name: string) => ({ name, short: cap(name), provider: null }));
-  const buckets = new Map<string, DailyLine[]>(points.map((key) => [key, []]));
-  for (const line of lines) buckets.get(bucketOf(line))?.push(line);
-  return {
-    series,
-    points: points.map((key) => {
-      const values = named.map((cause: string) => sumOf(buckets.get(key)!, `cold${cap(cause)}`));
-      return { key, total: values.reduce((sum: number, v: number) => sum + v, 0), values };
-    }),
-  };
+// The names of the figures of the cold starts of each miss cause.
+const COLD_NAMES = MISS_CAUSES.map((cause: string) => `cold${cap(cause)}`);
+
+// The cold starts of every miss cause of `lines`.
+const coldIn = (lines: DailyLine[]) => sumOf(lines, ...COLD_NAMES);
+
+// The breakdown by repo of the daily lines `lines` of one day or month: see CacheDay. The repos
+// are ranked by cost to be named, then by their cold starts, most first, `others` last.
+function coldBreakdownOf(lines: DailyLine[]): CacheRepo[] {
+  return costliestGroups(lines, (line) => line.repo, STACKED, (group) => coldIn(group) > 0)
+    .map(({ name, lines: of }) => ({
+      name,
+      short: shortRepo(name),
+      cold: coldIn(of),
+      hitRate: hitRateOf(of),
+      causes: MISS_CAUSES.flatMap((cause: string) => {
+        const cold = sumOf(of, `cold${cap(cause)}`);
+        return cold === 0 ? [] : [{ cause, cold }];
+      }),
+    }))
+    .sort((a, b) => Number(a.name === 'others') - Number(b.name === 'others') || b.cold - a.cold);
 }
 
 // The Cache tab of `range` as of the epoch ms `now`: see CacheView.
@@ -356,7 +381,8 @@ export function cacheView(store: Store, range: Range, now: number): CacheView {
     compactions: { idle: total('compactionsIdle'), full: total('compactionsFull'), manual: total('compactionsManual'), inferred: total('compactionsInferred') },
     parts: partsOf(lines),
     cold: { count, tokens, cost },
-    stack: by === null ? null : coldStack(lines, points, bucketOf),
+    stack: by === null ? null : stackOf(lines, points, bucketOf, reposOf(lines), (sum, line) => (sum as number) + coldIn([line])),
+    days: by === null ? null : points.map((key) => ({ key, repos: coldBreakdownOf(days.get(key)!) })),
     previous: { hitRate: hitRateBefore },
     deltas: {
       hitRate: hitRate === 'n/a' || hitRateBefore === 'n/a' ? 'n/a' : hitRate - hitRateBefore,

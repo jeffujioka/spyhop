@@ -85,6 +85,7 @@ const CACHE_NA: CacheView = {
   parts: { read: 'n/a', write: 'n/a', uncached: 'n/a' },
   cold: { count: 'n/a', tokens: 'n/a', cost: null },
   stack: null,
+  days: null,
   previous: { hitRate: 'n/a' },
   deltas: { hitRate: 'n/a', cold: 'n/a', tokens: 'n/a', cost: 'n/a' },
 };

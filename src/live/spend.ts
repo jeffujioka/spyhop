@@ -11,7 +11,7 @@
 
 import { formatCompact, formatCost, formatCount, formatPercent, orNa } from '../core/format.js';
 import { NA } from '../core/providers/index.js';
-import type { CostlySession, Num, Range, RangeAnswer, SpendChart, SpendDay, SpendRow, SpendView } from '../protocol.ts';
+import type { CostlySession, Num, Range, RangeAnswer, RepoChart, SpendChart, SpendDay, SpendRow, SpendView } from '../protocol.ts';
 import { daysChart, donut, repoDonut, usdLabel } from './charts.ts';
 import { type BarRow, barList, deltaChip, emptyState, esc, kindOf, NAMED_ROWS, num, pressable, readNotes, type Segment, segmentedBar, tile, titled } from './html.ts';
 
@@ -121,7 +121,7 @@ function tiles(range: Range, spend: SpendView) {
 // repo picked; then the picked repo's line, its cost, cost per call and context tokens per call,
 // and a donut per model of it by cost part, each under the model's title, with the key of the
 // parts those donuts have. `Nothing on this day` (or month) when no repo cost anything.
-function breakdown({ repos }: SpendDay, unit: string, series: SpendChart['series'], parts: SpendChart['series'], picked: string | null) {
+function breakdown({ repos }: SpendDay, unit: string, series: RepoChart['series'], parts: SpendChart['series'], picked: string | null) {
   if (repos.length === 0) return `<p data-part="nothing" class="muted">Nothing on this ${unit}</p>`;
   const ring = repoDonut(
     `Cost of the ${unit} by repo`,

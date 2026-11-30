@@ -258,8 +258,8 @@ arrow keys do, the readout marked `pinned · Esc or click the day again` (`the m
 A click on the pinned point, Enter on it or Escape lets it go, Escape leaving the line and
 readout on it; a click on another point pins that one. Until a point is shown the readout says
 `Point at the chart, or focus it and use ← and →, to read a day; click it or press Enter to pin
-it.` Under the pinned point's box the Spend tab's readout gives its breakdown by repo (see
-Spend). A refresh keeps the pin and the repo picked in it; another tab or range lets
+it.` Under the pinned point's box the Spend and Cache tabs' readouts give its breakdown by repo
+(see Spend and Cache). A refresh keeps the pin and the repo picked in it; another tab or range lets
 them go, as does a refresh whose chart no longer holds the pinned point. Every range tab starts
 with the same two lines when they apply:
 
@@ -335,7 +335,15 @@ The Cache tab shows how well the prompt cache served the range, in the look of t
   months for Year. Its top band is the cache hit rate of each day, a gap where a day has no call,
   on a scale that starts at 80% or 90% when the rate never falls under it, so that a rate near
   100% is not a flat line (otherwise from 0%); its lower band stacks the cold starts of each day
-  by the same causes as **Cold starts by cause**.
+  by repo: the range's five costliest repos that had a cold start, each in its colour of the Spend
+  tab's chart, and `others`. A pinned day, or month, gives under its box a donut of its cold
+  starts by repo: its five costliest repos that had one, most cold starts first, each in its
+  colour of the Spend tab, one that is not among the range's five in the grey of `others`, then
+  `others`; its legend gives each repo's cold starts. Pressing a repo picks it, as on the Spend
+  tab; the picked repo's line reads `Cold starts of <repo> by cause · its hit rate <rate>`, its
+  hit rate that day, over a column per miss cause it had, most first, each with its count, in
+  the repo's colour and named as `Cold starts by cause` names it. A pinned day without a cold
+  start reads `No cold starts on this day`.
 - **Cold starts by cause**: the model calls that wrote the prompt to the cache again instead of
   reading it, as ranked bars in a colour each: the cache expired while the developer was away, the
   model was switched, the thinking level changed, a compaction came before it, or no cause spyhop

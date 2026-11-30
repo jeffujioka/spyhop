@@ -32,7 +32,7 @@ import {
 } from '../core/format.js';
 import { groupPoints, MINUTE_MS } from '../core/series.js';
 import { BURN_NAMED } from '../fleet.ts';
-import type { BurnCard, Num, Point, RangePoint, SessionView, SpendChart, StackSeries, SubAgentView } from '../protocol.ts';
+import type { BurnCard, Num, Point, RangePoint, RepoChart, SessionView, SpendChart, SubAgentView } from '../protocol.ts';
 import { esc, kindOf, num } from './html.ts';
 import { levelOf } from './levels.ts';
 
@@ -717,16 +717,17 @@ export function donut(name: string, label: string, slices: Slice[]): string {
 }
 
 // The donut by repo of a pinned day or month (`donut-repo`, named `label`) and its legend
-// (`data-part="legend"`), of `repos`, costliest first, `others` last: each in its colour of the
-// tab's chart, whose repo series are `series`, a repo none of them is in the grey of `others`;
-// each a slice of its `value` and an entry of the legend (`data-name`) with its mark (`data-mark`),
-// short name and `amount`. Each entry but `others` presses `pick:<name>` to pick its repo; the
-// picked one is `picked` when it is a repo of the donut, else the first, and is pressed. `picked`
-// in the answer: the repo picked, null when the donut has none but `others`.
-export function repoDonut(label: string, repos: { name: string; short: string; value: Num; amount: string }[], series: StackSeries[], picked: string | null) {
+// (`data-part="legend"`), of `repos`, most first, `others` last: each in the colour of its place
+// on the tab's chart, whose repo series are `series`, a repo none of them is in, or `others`, in
+// the grey of `others`; each a slice of its `value` and an entry of the legend (`data-name`) with
+// its mark (`data-mark`), short name and `amount`. Each entry but `others` presses `pick:<name>`
+// to pick its repo; the picked one is `picked` when it is a repo of the donut, else the first,
+// and is pressed. In the answer, `picked`: the repo picked, null when the donut has none but
+// `others`, and `kind`: the class of its colour.
+export function repoDonut(label: string, repos: { name: string; short: string; value: Num; amount: string }[], series: RepoChart['series'], picked: string | null) {
   const kinds = repos.map(({ name }) => {
-    const k = series.findIndex((one) => one.name === name);
-    return k < 0 ? 'k-others' : kindOf(k, name);
+    const place = series.find((one) => one.name === name)?.place ?? null;
+    return place === null ? 'k-others' : kindOf(place);
   });
   const named = repos.filter(({ name }) => name !== 'others').map(({ name }) => name);
   const chosen = picked !== null && named.includes(picked) ? picked : (named[0] ?? null);
@@ -737,7 +738,8 @@ export function repoDonut(label: string, repos: { name: string; short: string; v
       : `<button data-name="${esc(name)}" data-press="${esc(`pick:${encodeURIComponent(name)}`)}" aria-pressed="${name === chosen}" class="entry" title="${esc(name)}">${inner}</button>`;
   });
   const ring = donut('repo', label, repos.map(({ name, value }, i) => ({ name, value, kind: kinds[i] })));
-  return { html: `<div class="donut-row">${ring}<div data-part="legend" class="legend">${entries.join('')}</div></div>`, picked: chosen };
+  const kind = kinds[repos.findIndex(({ name }) => name === chosen)] ?? 'k-others';
+  return { html: `<div class="donut-row">${ring}<div data-part="legend" class="legend">${entries.join('')}</div></div>`, picked: chosen, kind };
 }
 
 // The bars of the sub-agents `agents`, in their order, each on its own line of one time axis that

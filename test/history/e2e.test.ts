@@ -345,6 +345,58 @@ test('the Cache tab end to end', async () => {
   assert.ok(lines.some(([alias, ...rest]) => alias === 'devbox' && /sqlite3'? '?-readonly/.test(rest.at(-1)!)), JSON.stringify(lines));
 });
 
+test('Cache cold starts stacked by repo', async () => {
+  // seven repos, costliest first, each a git folder whose origin is the repo, each costing its
+  // figure in one call on 25 November; on 26 November `pub/level5`, the costliest, `jeffujioka`,
+  // the third, and `pub/sandbox`, the cheapest, have cold starts: calls 20 minutes apart, each
+  // writing the prompt to a cache that lasts 5 minutes
+  const repos: [string, number, number][] = [
+    ['https://host/pub/level5.git', 1000, 12],
+    ['https://host/pub/agentic-sdlc.git', 500, 0],
+    ['https://host/jeffujioka.git', 300, 5],
+    ['https://host/services/mbconfighubservice.git', 200, 0],
+    ['https://host/jeffujioka/spyhop.git', 100, 0],
+    ['https://host/pub/tiny.git', 50, 0],
+    ['https://host/pub/sandbox.git', 10, 3],
+  ];
+  let home = '';
+  const opened = await openLive([], {
+    now: CLOCK,
+    prepare: (made) => {
+      home = made;
+      repos.forEach(([repo, cost, colds], i) => {
+        const folder = join(home, `repo-${i}`);
+        const calls: OmpCall[] = [
+          { at: on('2026-11-25', '09:00'), output: 100, cost },
+          ...Array.from({ length: colds }, (_, k): OmpCall => ({ at: on('2026-11-26', '08:00') + k * 20 * 60_000, read: 0, write: 1000, uncached: 10, output: 5, cost: 0, cttl: '5m' })),
+        ];
+        ompSession(home, folder, { title: repo, calls });
+        execFileSync('git', ['init', '-q'], { cwd: folder });
+        execFileSync('git', ['remote', 'add', 'origin', repo], { cwd: folder });
+      });
+    },
+  });
+  await caughtUp(home);
+
+  // the class of each layer of the band `band` of the chart `chart`, by the layer's name
+  const layersOf = (chart: string, band: string) =>
+    parts(chart, 'data-layer')
+      .filter((layer) => attr(layer, 'data-band') === band)
+      .map((layer) => [attr(layer, 'data-layer'), attr(layer, 'class')]);
+  await opened.openTab('spend', 'week');
+  const spendColours = new Map(layersOf(parts(opened.html(), 'data-chart', 'range-cost')[0], 'repo') as [string, string][]);
+  await opened.openTab('cache');
+  const html = opened.html();
+  const [chart] = parts(html, 'data-chart', 'range-cache');
+
+  const cold = layersOf(chart, 'cold');
+  assert.deepEqual(cold.map(([name]) => name), ['https://host/pub/level5.git', 'https://host/jeffujioka.git', 'others']);
+  assert.deepEqual(cold.map(([name, kind]) => [name, kind]), cold.map(([name]) => [name, spendColours.get(name!)]));
+  assert.deepEqual(cold.map(([, kind]) => kind), ['k-s1', 'k-s3', 'k-others']);
+  const days = parts(chart, 'data-key').filter((point) => attr(point, 'data-band') === 'cold').map((point) => attr(point, 'data-key'));
+  assert.match(text(parts(html, 'data-box')[days.indexOf('2026-11-26')]), /^26 November Cache hit rate 0% Cold starts 20 pub\/level5 12 jeffujioka 5 others 3$/);
+});
+
 test("Picked repo's cost per call and context per call", async () => {
   // `jeffujioka`: 1,000 model calls on 26 November, each of 124,000 prompt tokens read from the
   // cache, written to it and sent not cached, at 0.15 USD; and a costlier repo, picked first
